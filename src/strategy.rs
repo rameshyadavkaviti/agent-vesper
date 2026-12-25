@@ -55,30 +55,57 @@ pub fn sma_cross_backtest(
     fee_bps: f64,
     slippage_bps: f64,
 ) -> Result<BacktestReport, String> {
-    sma_cross_backtest_from(candles, SLOW_WINDOW - 1, initial_equity, allocation_fraction, fee_bps, slippage_bps)
+    sma_cross_backtest_from(
+        candles,
+        SLOW_WINDOW - 1,
+        initial_equity,
+        allocation_fraction,
+        fee_bps,
+        slippage_bps,
+    )
 }
 
 pub fn sma_cross_backtest_from(
-    candles: &[Candle], evaluation_start_index: usize,
-    initial_equity: f64, allocation_fraction: f64, fee_bps: f64, slippage_bps: f64,
+    candles: &[Candle],
+    evaluation_start_index: usize,
+    initial_equity: f64,
+    allocation_fraction: f64,
+    fee_bps: f64,
+    slippage_bps: f64,
 ) -> Result<BacktestReport, String> {
-    if candles.len() < SLOW_WINDOW + 1 || evaluation_start_index < SLOW_WINDOW - 1 || evaluation_start_index >= candles.len() - 1 {
+    if candles.len() < SLOW_WINDOW + 1
+        || evaluation_start_index < SLOW_WINDOW - 1
+        || evaluation_start_index >= candles.len() - 1
+    {
         return Err("At least 21 candles are required for the 5/20 SMA strategy".into());
     }
-    if !initial_equity.is_finite() || initial_equity <= 0.0
-        || !allocation_fraction.is_finite() || !(0.0..=1.0).contains(&allocation_fraction)
+    if !initial_equity.is_finite()
+        || initial_equity <= 0.0
+        || !allocation_fraction.is_finite()
+        || !(0.0..=1.0).contains(&allocation_fraction)
         || allocation_fraction == 0.0
-        || !fee_bps.is_finite() || !(0.0..=1_000.0).contains(&fee_bps)
-        || !slippage_bps.is_finite() || !(0.0..=1_000.0).contains(&slippage_bps) {
+        || !fee_bps.is_finite()
+        || !(0.0..=1_000.0).contains(&fee_bps)
+        || !slippage_bps.is_finite()
+        || !(0.0..=1_000.0).contains(&slippage_bps)
+    {
         return Err("Invalid paper backtest configuration".into());
     }
     let resolution_ms = candles[0].resolution_ms;
-    if candles.iter().any(|c| c.pair != "XLM/USDC" || c.resolution_ms != resolution_ms
-        || !c.open.is_finite() || c.open <= 0.0
-        || !c.close.is_finite() || c.close <= 0.0) {
+    if candles.iter().any(|c| {
+        c.pair != "XLM/USDC"
+            || c.resolution_ms != resolution_ms
+            || !c.open.is_finite()
+            || c.open <= 0.0
+            || !c.close.is_finite()
+            || c.close <= 0.0
+    }) {
         return Err("Invalid or mixed candle series".into());
     }
-    if candles.windows(2).any(|w| w[0].bucket_start_ms >= w[1].bucket_start_ms) {
+    if candles
+        .windows(2)
+        .any(|w| w[0].bucket_start_ms >= w[1].bucket_start_ms)
+    {
         return Err("Candle series must be strictly time-ordered".into());
     }
 
@@ -96,9 +123,17 @@ pub fn sma_cross_backtest_from(
 
     for index in evaluation_start_index..(candles.len() - 1) {
         let fast_start = index + 1 - FAST_WINDOW;
-        let fast_sma = candles[fast_start..=index].iter().map(|c| c.close).sum::<f64>() / FAST_WINDOW as f64;
+        let fast_sma = candles[fast_start..=index]
+            .iter()
+            .map(|c| c.close)
+            .sum::<f64>()
+            / FAST_WINDOW as f64;
         let slow_start = index + 1 - SLOW_WINDOW;
-        let slow_sma = candles[slow_start..=index].iter().map(|c| c.close).sum::<f64>() / SLOW_WINDOW as f64;
+        let slow_sma = candles[slow_start..=index]
+            .iter()
+            .map(|c| c.close)
+            .sum::<f64>()
+            / SLOW_WINDOW as f64;
         let execution = &candles[index + 1];
 
         if position.is_none() && fast_sma > slow_sma {
@@ -113,7 +148,9 @@ pub fn sma_cross_backtest_from(
             });
             total_fees += fee;
         } else if position.is_some() && fast_sma <= slow_sma {
-            let pos = position.take().ok_or("Position state changed unexpectedly")?;
+            let pos = position
+                .take()
+                .ok_or("Position state changed unexpectedly")?;
             let fill = execution.open * (1.0 - slippage_rate);
             let proceeds = pos.quantity * fill;
             let exit_fee = proceeds * fee_rate;
@@ -121,7 +158,11 @@ pub fn sma_cross_backtest_from(
             let pnl = proceeds - exit_fee - cost;
             realized_pnl += pnl;
             total_fees += exit_fee;
-            if pnl > 0.0 { winning += 1; } else { losing += 1; }
+            if pnl > 0.0 {
+                winning += 1;
+            } else {
+                losing += 1;
+            }
             trades.push(PaperTrade {
                 entry_time_ms: pos.entry_time_ms,
                 exit_time_ms: Some(execution.bucket_start_ms),
@@ -135,10 +176,13 @@ pub fn sma_cross_backtest_from(
         }
 
         let mark = execution.close;
-        let unrealized = position.as_ref().map(|pos| {
-            let exit_value = pos.quantity * mark * (1.0 - slippage_rate);
-            exit_value * (1.0 - fee_rate) - (pos.quantity * pos.entry_price + pos.entry_fee)
-        }).unwrap_or(0.0);
+        let unrealized = position
+            .as_ref()
+            .map(|pos| {
+                let exit_value = pos.quantity * mark * (1.0 - slippage_rate);
+                exit_value * (1.0 - fee_rate) - (pos.quantity * pos.entry_price + pos.entry_fee)
+            })
+            .unwrap_or(0.0);
         let equity = initial_equity + realized_pnl + unrealized;
         equity_peak = equity_peak.max(equity);
         if equity_peak > 0.0 {
@@ -146,11 +190,14 @@ pub fn sma_cross_backtest_from(
         }
     }
 
-    let unrealized_pnl = position.as_ref().map(|pos| {
-        let mark = candles.last().map(|c| c.close).unwrap_or(pos.entry_price);
-        let exit_value = pos.quantity * mark * (1.0 - slippage_rate);
-        exit_value * (1.0 - fee_rate) - (pos.quantity * pos.entry_price + pos.entry_fee)
-    }).unwrap_or(0.0);
+    let unrealized_pnl = position
+        .as_ref()
+        .map(|pos| {
+            let mark = candles.last().map(|c| c.close).unwrap_or(pos.entry_price);
+            let exit_value = pos.quantity * mark * (1.0 - slippage_rate);
+            exit_value * (1.0 - fee_rate) - (pos.quantity * pos.entry_price + pos.entry_fee)
+        })
+        .unwrap_or(0.0);
     if let Some(pos) = position {
         trades.push(PaperTrade {
             entry_time_ms: pos.entry_time_ms,
@@ -172,7 +219,10 @@ pub fn sma_cross_backtest_from(
         resolution_ms,
         observations: candles.len() - evaluation_start_index,
         evaluation_start_ms: candles[evaluation_start_index].bucket_start_ms,
-        evaluation_end_ms: candles.last().map(|c| c.bucket_start_ms).unwrap_or(candles[evaluation_start_index].bucket_start_ms),
+        evaluation_end_ms: candles
+            .last()
+            .map(|c| c.bucket_start_ms)
+            .unwrap_or(candles[evaluation_start_index].bucket_start_ms),
         initial_equity_usdc: initial_equity,
         final_equity_usdc: final_equity,
         realized_pnl_usdc: realized_pnl,
@@ -211,33 +261,61 @@ pub struct WalkForwardReport {
 }
 
 pub fn walk_forward_validate(
-    candles: &[Candle], fold_count: usize,
-    initial_equity: f64, allocation_fraction: f64, fee_bps: f64, slippage_bps: f64,
+    candles: &[Candle],
+    fold_count: usize,
+    initial_equity: f64,
+    allocation_fraction: f64,
+    fee_bps: f64,
+    slippage_bps: f64,
 ) -> Result<WalkForwardReport, String> {
     if fold_count < 2 || candles.len() < SLOW_WINDOW + fold_count * 2 {
         return Err("Insufficient candles for requested walk-forward folds".into());
     }
     let warmup = SLOW_WINDOW - 1;
     let fold_size = (candles.len() - warmup) / fold_count;
-    if fold_size < 2 { return Err("Each walk-forward fold requires at least two evaluation candles".into()); }
+    if fold_size < 2 {
+        return Err("Each walk-forward fold requires at least two evaluation candles".into());
+    }
     let mut folds = Vec::with_capacity(fold_count);
     for fold in 0..fold_count {
         let eval_start = warmup + fold * fold_size;
-        let eval_end = if fold + 1 == fold_count { candles.len() } else { warmup + (fold + 1) * fold_size };
+        let eval_end = if fold + 1 == fold_count {
+            candles.len()
+        } else {
+            warmup + (fold + 1) * fold_size
+        };
         let slice_start = eval_start - warmup;
         let window = &candles[slice_start..eval_end];
-        folds.push(sma_cross_backtest_from(window, warmup, initial_equity, allocation_fraction, fee_bps, slippage_bps)?);
+        folds.push(sma_cross_backtest_from(
+            window,
+            warmup,
+            initial_equity,
+            allocation_fraction,
+            fee_bps,
+            slippage_bps,
+        )?);
     }
     let total_closed_trades = folds.iter().map(|f| f.closed_trades).sum();
-    let average_fold_return_pct = folds.iter().map(|f| f.return_pct).sum::<f64>() / folds.len() as f64;
-    let worst_fold_drawdown_pct = folds.iter().map(|f| f.max_drawdown_pct).fold(0.0_f64, f64::max);
+    let average_fold_return_pct =
+        folds.iter().map(|f| f.return_pct).sum::<f64>() / folds.len() as f64;
+    let worst_fold_drawdown_pct = folds
+        .iter()
+        .map(|f| f.max_drawdown_pct)
+        .fold(0.0_f64, f64::max);
     let aggregate_realized_pnl_usdc = folds.iter().map(|f| f.realized_pnl_usdc).sum();
     let aggregate_fees_usdc = folds.iter().map(|f| f.total_fees_usdc).sum();
     let all_folds_closed = folds.iter().all(|f| !f.open_position);
     Ok(WalkForwardReport {
-        schema_version: "1.0", strategy_id: "sma_crossover_long_only", strategy_version: "0.1.0",
-        folds, total_closed_trades, average_fold_return_pct, worst_fold_drawdown_pct,
-        aggregate_realized_pnl_usdc, aggregate_fees_usdc, all_folds_closed,
+        schema_version: "1.0",
+        strategy_id: "sma_crossover_long_only",
+        strategy_version: "0.1.0",
+        folds,
+        total_closed_trades,
+        average_fold_return_pct,
+        worst_fold_drawdown_pct,
+        aggregate_realized_pnl_usdc,
+        aggregate_fees_usdc,
+        all_folds_closed,
     })
 }
 
@@ -247,16 +325,25 @@ mod tests {
 
     fn candle(time: i64, close: f64) -> Candle {
         Candle {
-            pair: "XLM/USDC", resolution_ms: 60_000, bucket_start_ms: time,
-            open: close, high: close * 1.01, low: close * 0.99, close,
-            base_volume_xlm: 10.0, quote_volume_usdc: close * 10.0,
-            trade_count: 2, source: "test",
+            pair: "XLM/USDC",
+            resolution_ms: 60_000,
+            bucket_start_ms: time,
+            open: close,
+            high: close * 1.01,
+            low: close * 0.99,
+            close,
+            base_volume_xlm: 10.0,
+            quote_volume_usdc: close * 10.0,
+            trade_count: 2,
+            source: "test",
         }
     }
 
     #[test]
     fn walk_forward_uses_separate_chronological_folds_and_keeps_live_blocked() {
-        let rows = (0..100).map(|i| candle(i * 60_000, 1.0 + i as f64 * 0.01)).collect::<Vec<_>>();
+        let rows = (0..100)
+            .map(|i| candle(i * 60_000, 1.0 + i as f64 * 0.01))
+            .collect::<Vec<_>>();
         let report = walk_forward_validate(&rows, 3, 10_000.0, 0.1, 10.0, 5.0).unwrap();
         assert_eq!(report.folds.len(), 3);
         assert!(report.folds[0].evaluation_end_ms < report.folds[1].evaluation_start_ms);
@@ -272,7 +359,9 @@ mod tests {
 
     #[test]
     fn rising_series_enters_paper_position_without_realized_profit_claim() {
-        let rows = (0..30).map(|i| candle(i * 60_000, 1.0 + i as f64 * 0.01)).collect::<Vec<_>>();
+        let rows = (0..30)
+            .map(|i| candle(i * 60_000, 1.0 + i as f64 * 0.01))
+            .collect::<Vec<_>>();
         let report = sma_cross_backtest(&rows, 10_000.0, 0.1, 10.0, 5.0).unwrap();
         assert!(report.open_position);
         assert_eq!(report.closed_trades, 0);

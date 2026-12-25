@@ -50,12 +50,17 @@ impl MarketClient {
             .user_agent(concat!("vesper-runtime/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| format!("HTTP client initialization: {e}"))?;
-        Ok(Self { http, horizon_url: horizon_url.trim_end_matches('/').to_owned() })
+        Ok(Self {
+            http,
+            horizon_url: horizon_url.trim_end_matches('/').to_owned(),
+        })
     }
 
     pub async fn xlm_usdc(&self) -> Result<MarketSnapshot, String> {
         let url = format!("{}/order_book", self.horizon_url);
-        let response = self.http.get(&url)
+        let response = self
+            .http
+            .get(&url)
             .query(&[
                 ("selling_asset_type", "native"),
                 ("buying_asset_type", "credit_alphanum4"),
@@ -63,13 +68,21 @@ impl MarketClient {
                 ("buying_asset_issuer", USDC_ISSUER),
                 ("limit", "20"),
             ])
-            .send().await.map_err(|e| format!("Horizon request: {e}"))?;
-        let latest_ledger = response.headers().get("X-Ledger")
-            .and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u32>().ok());
+            .send()
+            .await
+            .map_err(|e| format!("Horizon request: {e}"))?;
+        let latest_ledger = response
+            .headers()
+            .get("X-Ledger")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u32>().ok());
         let source = response.url().to_string();
-        let book: OrderBook = response.error_for_status()
+        let book: OrderBook = response
+            .error_for_status()
             .map_err(|e| format!("Horizon HTTP status: {e}"))?
-            .json().await.map_err(|e| format!("Horizon response JSON: {e}"))?;
+            .json()
+            .await
+            .map_err(|e| format!("Horizon response JSON: {e}"))?;
         let (best_bid, best_ask, bid_depth_xlm, ask_depth_xlm) = analyze(&book)?;
         let mid_price = match (best_bid, best_ask) {
             (Some(bid), Some(ask)) => Some((bid + ask) / 2.0),
@@ -79,14 +92,31 @@ impl MarketClient {
             (Some(bid), Some(ask), Some(mid)) if mid > 0.0 => Some((ask - bid) / mid * 10_000.0),
             _ => None,
         };
-        let retrieved_at_unix_ms = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map_err(|e| format!("System clock: {e}"))?.as_millis();
-        let status = if best_bid.is_some() && best_ask.is_some() { "complete" } else { "partial" };
+        let retrieved_at_unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| format!("System clock: {e}"))?
+            .as_millis();
+        let status = if best_bid.is_some() && best_ask.is_some() {
+            "complete"
+        } else {
+            "partial"
+        };
         Ok(MarketSnapshot {
-            schema_version: "1.0", pair: "XLM/USDC", network: "stellar-mainnet",
-            source, retrieved_at_unix_ms, latest_ledger, best_bid, best_ask, mid_price,
-            spread_bps, bid_depth_xlm, ask_depth_xlm,
-            bid_levels: book.bids.len(), ask_levels: book.asks.len(), status,
+            schema_version: "1.0",
+            pair: "XLM/USDC",
+            network: "stellar-mainnet",
+            source,
+            retrieved_at_unix_ms,
+            latest_ledger,
+            best_bid,
+            best_ask,
+            mid_price,
+            spread_bps,
+            bid_depth_xlm,
+            ask_depth_xlm,
+            bid_levels: book.bids.len(),
+            ask_levels: book.asks.len(),
+            status,
             limitations: vec![
                 "This is the Stellar-native order book only, not a consolidated cross-venue price.",
                 "Depth sums the returned top 20 levels and is not a full-market liquidity measure.",
@@ -99,8 +129,14 @@ impl MarketClient {
 
 fn analyze(book: &OrderBook) -> Result<(Option<f64>, Option<f64>, f64, f64), String> {
     let parse = |level: &BookLevel| -> Result<(f64, f64), String> {
-        let price = level.price.parse::<f64>().map_err(|e| format!("Invalid order-book price: {e}"))?;
-        let amount = level.amount.parse::<f64>().map_err(|e| format!("Invalid order-book amount: {e}"))?;
+        let price = level
+            .price
+            .parse::<f64>()
+            .map_err(|e| format!("Invalid order-book price: {e}"))?;
+        let amount = level
+            .amount
+            .parse::<f64>()
+            .map_err(|e| format!("Invalid order-book amount: {e}"))?;
         if !price.is_finite() || price <= 0.0 || !amount.is_finite() || amount <= 0.0 {
             return Err("Non-finite or out-of-range order-book value".into());
         }
@@ -130,12 +166,24 @@ mod tests {
     fn computes_best_prices_and_depth() {
         let book = OrderBook {
             bids: vec![
-                BookLevel { price: "0.99".into(), amount: "10".into() },
-                BookLevel { price: "1.00".into(), amount: "20".into() },
+                BookLevel {
+                    price: "0.99".into(),
+                    amount: "10".into(),
+                },
+                BookLevel {
+                    price: "1.00".into(),
+                    amount: "20".into(),
+                },
             ],
             asks: vec![
-                BookLevel { price: "1.02".into(), amount: "5".into() },
-                BookLevel { price: "1.01".into(), amount: "7".into() },
+                BookLevel {
+                    price: "1.02".into(),
+                    amount: "5".into(),
+                },
+                BookLevel {
+                    price: "1.01".into(),
+                    amount: "7".into(),
+                },
             ],
         };
         let (bid, ask, bid_depth, ask_depth) = analyze(&book).unwrap();
@@ -148,11 +196,17 @@ mod tests {
     #[test]
     fn rejects_non_positive_prices_and_zero_amounts() {
         let invalid_price = OrderBook {
-            bids: vec![BookLevel { price: "0".into(), amount: "1".into() }],
+            bids: vec![BookLevel {
+                price: "0".into(),
+                amount: "1".into(),
+            }],
             asks: vec![],
         };
         let zero_amount = OrderBook {
-            bids: vec![BookLevel { price: "1".into(), amount: "0".into() }],
+            bids: vec![BookLevel {
+                price: "1".into(),
+                amount: "0".into(),
+            }],
             asks: vec![],
         };
         assert!(analyze(&invalid_price).is_err());
@@ -162,12 +216,24 @@ mod tests {
     #[test]
     fn rejects_locked_or_crossed_books() {
         let locked = OrderBook {
-            bids: vec![BookLevel { price: "1.00".into(), amount: "1".into() }],
-            asks: vec![BookLevel { price: "1.00".into(), amount: "1".into() }],
+            bids: vec![BookLevel {
+                price: "1.00".into(),
+                amount: "1".into(),
+            }],
+            asks: vec![BookLevel {
+                price: "1.00".into(),
+                amount: "1".into(),
+            }],
         };
         let crossed = OrderBook {
-            bids: vec![BookLevel { price: "1.02".into(), amount: "1".into() }],
-            asks: vec![BookLevel { price: "1.01".into(), amount: "1".into() }],
+            bids: vec![BookLevel {
+                price: "1.02".into(),
+                amount: "1".into(),
+            }],
+            asks: vec![BookLevel {
+                price: "1.01".into(),
+                amount: "1".into(),
+            }],
         };
         assert!(analyze(&locked).is_err());
         assert!(analyze(&crossed).is_err());
@@ -182,11 +248,20 @@ struct AggregationPage {
     _embedded: AggregationEmbedded,
 }
 #[derive(Debug, Default, Deserialize)]
-struct AggregationLinks { #[serde(default)] next: AggregationLink }
+struct AggregationLinks {
+    #[serde(default)]
+    next: AggregationLink,
+}
 #[derive(Debug, Default, Deserialize)]
-struct AggregationLink { #[serde(default)] href: String }
+struct AggregationLink {
+    #[serde(default)]
+    href: String,
+}
 #[derive(Debug, Default, Deserialize)]
-struct AggregationEmbedded { #[serde(default)] records: Vec<AggregationRecord> }
+struct AggregationEmbedded {
+    #[serde(default)]
+    records: Vec<AggregationRecord>,
+}
 
 #[derive(Debug, Deserialize)]
 struct AggregationRecord {
@@ -216,18 +291,46 @@ pub struct Candle {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct CandleResolution { pub name: &'static str, pub millis: i64, pub max_window_ms: i64 }
+pub struct CandleResolution {
+    pub name: &'static str,
+    pub millis: i64,
+    pub max_window_ms: i64,
+}
 
 impl CandleResolution {
     pub fn parse(value: &str) -> Option<Self> {
         let day = 86_400_000_i64;
         match value {
-            "1m" => Some(Self { name: "1m", millis: 60_000, max_window_ms: day }),
-            "5m" => Some(Self { name: "5m", millis: 300_000, max_window_ms: 6 * day }),
-            "15m" => Some(Self { name: "15m", millis: 900_000, max_window_ms: 20 * day }),
-            "1h" => Some(Self { name: "1h", millis: 3_600_000, max_window_ms: 80 * day }),
-            "1d" => Some(Self { name: "1d", millis: day, max_window_ms: 365 * day }),
-            "1w" => Some(Self { name: "1w", millis: 7 * day, max_window_ms: 365 * day }),
+            "1m" => Some(Self {
+                name: "1m",
+                millis: 60_000,
+                max_window_ms: day,
+            }),
+            "5m" => Some(Self {
+                name: "5m",
+                millis: 300_000,
+                max_window_ms: 6 * day,
+            }),
+            "15m" => Some(Self {
+                name: "15m",
+                millis: 900_000,
+                max_window_ms: 20 * day,
+            }),
+            "1h" => Some(Self {
+                name: "1h",
+                millis: 3_600_000,
+                max_window_ms: 80 * day,
+            }),
+            "1d" => Some(Self {
+                name: "1d",
+                millis: day,
+                max_window_ms: 365 * day,
+            }),
+            "1w" => Some(Self {
+                name: "1w",
+                millis: 7 * day,
+                max_window_ms: 365 * day,
+            }),
             _ => None,
         }
     }
@@ -235,7 +338,10 @@ impl CandleResolution {
 
 impl MarketClient {
     pub async fn trade_candles(
-        &self, resolution: CandleResolution, start_ms: i64, end_ms: i64
+        &self,
+        resolution: CandleResolution,
+        start_ms: i64,
+        end_ms: i64,
     ) -> Result<Vec<Candle>, String> {
         if start_ms < 0 || end_ms <= start_ms || end_ms - start_ms > resolution.max_window_ms {
             return Err("Invalid or excessive candle time range".into());
@@ -247,7 +353,8 @@ impl MarketClient {
         }
         let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
             .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
-        let mut url = base.join("trade_aggregations")
+        let mut url = base
+            .join("trade_aggregations")
             .map_err(|e| format!("Invalid Horizon aggregation URL: {e}"))?;
         url.query_pairs_mut()
             .append_pair("base_asset_type", "native")
@@ -261,15 +368,26 @@ impl MarketClient {
             .append_pair("limit", "200");
         let mut candles = Vec::new();
         for page_index in 0..10 {
-            let response = self.http.get(url.clone()).send().await
+            let response = self
+                .http
+                .get(url.clone())
+                .send()
+                .await
                 .map_err(|e| format!("Horizon aggregation request: {e}"))?
-                .error_for_status().map_err(|e| format!("Horizon aggregation HTTP status: {e}"))?;
-            let page: AggregationPage = response.json().await
+                .error_for_status()
+                .map_err(|e| format!("Horizon aggregation HTTP status: {e}"))?;
+            let page: AggregationPage = response
+                .json()
+                .await
                 .map_err(|e| format!("Horizon aggregation JSON: {e}"))?;
             for row in page._embedded.records {
                 let parse = |v: &str, field: &str| -> Result<f64, String> {
-                    let n = v.parse::<f64>().map_err(|e| format!("Invalid {field}: {e}"))?;
-                    if !n.is_finite() { return Err(format!("Non-finite {field}")); }
+                    let n = v
+                        .parse::<f64>()
+                        .map_err(|e| format!("Invalid {field}: {e}"))?;
+                    if !n.is_finite() {
+                        return Err(format!("Non-finite {field}"));
+                    }
                     Ok(n)
                 };
                 let open = parse(&row.open, "open")?;
@@ -278,24 +396,44 @@ impl MarketClient {
                 let close = parse(&row.close, "close")?;
                 let base_volume = parse(&row.base_volume, "base_volume")?;
                 let quote_volume = parse(&row.counter_volume, "counter_volume")?;
-                if row.timestamp < query_start || row.timestamp >= query_end || row.timestamp % resolution.millis != 0
-                    || row.trade_count < 1 || base_volume <= 0.0 || quote_volume < 0.0
-                    || low <= 0.0 || high < low || open < low || open > high
-                    || close < low || close > high {
+                if row.timestamp < query_start
+                    || row.timestamp >= query_end
+                    || row.timestamp % resolution.millis != 0
+                    || row.trade_count < 1
+                    || base_volume <= 0.0
+                    || quote_volume < 0.0
+                    || low <= 0.0
+                    || high < low
+                    || open < low
+                    || open > high
+                    || close < low
+                    || close > high
+                {
                     return Err("Invalid Horizon candle record".into());
                 }
                 candles.push(Candle {
-                    pair: "XLM/USDC", resolution_ms: resolution.millis,
-                    bucket_start_ms: row.timestamp, open, high, low, close,
-                    base_volume_xlm: base_volume, quote_volume_usdc: quote_volume,
-                    trade_count: row.trade_count, source: "stellar_horizon_trade_aggregations",
+                    pair: "XLM/USDC",
+                    resolution_ms: resolution.millis,
+                    bucket_start_ms: row.timestamp,
+                    open,
+                    high,
+                    low,
+                    close,
+                    base_volume_xlm: base_volume,
+                    quote_volume_usdc: quote_volume,
+                    trade_count: row.trade_count,
+                    source: "stellar_horizon_trade_aggregations",
                 });
                 if candles.len() > 2_000 {
                     return Err("Aggregation query exceeded the 2,000-record safety cap".into());
                 }
             }
-            if page._links.next.href.is_empty() { break; }
-            if page_index == 9 { return Err("Aggregation query exceeded the 10-page safety cap".into()); }
+            if page._links.next.href.is_empty() {
+                break;
+            }
+            if page_index == 9 {
+                return Err("Aggregation query exceeded the 10-page safety cap".into());
+            }
             let next = reqwest::Url::parse(&page._links.next.href)
                 .map_err(|e| format!("Invalid Horizon next link: {e}"))?;
             if next.host_str() != base.host_str() || next.scheme() != base.scheme() {
@@ -358,7 +496,10 @@ struct AssetPageResponse {
     _embedded: AssetPageEmbedded,
 }
 #[derive(Debug, Default, Deserialize)]
-struct AssetPageEmbedded { #[serde(default)] records: Vec<StellarAsset> }
+struct AssetPageEmbedded {
+    #[serde(default)]
+    records: Vec<StellarAsset>,
+}
 
 #[derive(Debug, Serialize)]
 pub struct AssetPage {
@@ -374,34 +515,58 @@ impl MarketClient {
         }
         let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
             .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
-        let mut url = base.join("assets")
+        let mut url = base
+            .join("assets")
             .map_err(|e| format!("Invalid Horizon assets URL: {e}"))?;
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("order", "asc").append_pair("limit", &limit.to_string());
-            if let Some(cursor) = cursor { query.append_pair("cursor", cursor); }
+            query
+                .append_pair("order", "asc")
+                .append_pair("limit", &limit.to_string());
+            if let Some(cursor) = cursor {
+                query.append_pair("cursor", cursor);
+            }
         }
-        let response = self.http.get(url).send().await
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
             .map_err(|e| format!("Horizon assets request: {e}"))?
-            .error_for_status().map_err(|e| format!("Horizon assets HTTP status: {e}"))?;
-        let page: AssetPageResponse = response.json().await
+            .error_for_status()
+            .map_err(|e| format!("Horizon assets HTTP status: {e}"))?;
+        let page: AssetPageResponse = response
+            .json()
+            .await
             .map_err(|e| format!("Horizon assets JSON: {e}"))?;
         let has_more = !page._links.next.href.is_empty();
         let assets = page._embedded.records;
         for asset in &assets {
             if asset.paging_token.is_empty()
-                || !matches!(asset.asset_type.as_str(), "credit_alphanum4" | "credit_alphanum12")
-                || asset.asset_code.is_empty() || asset.asset_issuer.len() != 56
-                || asset.num_claimable_balances < 0 || asset.num_contracts < 0
-                || asset.num_liquidity_pools < 0 {
+                || !matches!(
+                    asset.asset_type.as_str(),
+                    "credit_alphanum4" | "credit_alphanum12"
+                )
+                || asset.asset_code.is_empty()
+                || asset.asset_issuer.len() != 56
+                || asset.num_claimable_balances < 0
+                || asset.num_contracts < 0
+                || asset.num_liquidity_pools < 0
+            {
                 return Err("Invalid Stellar asset metadata record".into());
             }
         }
         let next_cursor = assets.last().map(|asset| asset.paging_token.clone());
         if has_more && next_cursor.is_none() {
-            return Err("Horizon assets page advertises more records but returned no cursor".into());
+            return Err(
+                "Horizon assets page advertises more records but returned no cursor".into(),
+            );
         }
-        Ok(AssetPage { assets, next_cursor, has_more })
+        Ok(AssetPage {
+            assets,
+            next_cursor,
+            has_more,
+        })
     }
 }
 
@@ -426,13 +591,25 @@ pub struct MarketFeatures {
 }
 
 impl MarketFeatures {
-    pub fn derive(candles: &[Candle], resolution: CandleResolution, now_ms: i64) -> Result<Self, String> {
-        if candles.len() < 2 { return Err("At least two stored candles are required".into()); }
+    pub fn derive(
+        candles: &[Candle],
+        resolution: CandleResolution,
+        now_ms: i64,
+    ) -> Result<Self, String> {
+        if candles.len() < 2 {
+            return Err("At least two stored candles are required".into());
+        }
         let first = candles.first().ok_or("Missing first candle")?;
         let last = candles.last().ok_or("Missing last candle")?;
-        if candles.iter().any(|c| c.resolution_ms != resolution.millis || c.pair != "XLM/USDC"
-            || !c.close.is_finite() || c.close <= 0.0 || !c.high.is_finite()
-            || !c.low.is_finite() || c.high < c.low) {
+        if candles.iter().any(|c| {
+            c.resolution_ms != resolution.millis
+                || c.pair != "XLM/USDC"
+                || !c.close.is_finite()
+                || c.close <= 0.0
+                || !c.high.is_finite()
+                || !c.low.is_finite()
+                || c.high < c.low
+        }) {
             return Err("Invalid or mixed candle series".into());
         }
         let mut sum_squared_log_returns = 0.0_f64;
@@ -446,7 +623,9 @@ impl MarketFeatures {
             if index > 0 {
                 let previous = candles[index - 1].close;
                 let log_return = (candle.close / previous).ln();
-                if !log_return.is_finite() { return Err("Invalid candle return".into()); }
+                if !log_return.is_finite() {
+                    return Err("Invalid candle return".into());
+                }
                 sum_squared_log_returns += log_return * log_return;
             }
             peak = peak.max(candle.close);
@@ -460,18 +639,31 @@ impl MarketFeatures {
         let realized_volatility_pct = sum_squared_log_returns.sqrt() * 100.0;
         let max_drawdown_pct = max_drawdown * 100.0;
         let mean_intrabar_range_pct = range_sum / candles.len() as f64 * 100.0;
-        if !cumulative_return_pct.is_finite() || !realized_volatility_pct.is_finite()
-            || !max_drawdown_pct.is_finite() || !mean_intrabar_range_pct.is_finite()
-            || !base_volume.is_finite() || !quote_volume.is_finite() {
+        if !cumulative_return_pct.is_finite()
+            || !realized_volatility_pct.is_finite()
+            || !max_drawdown_pct.is_finite()
+            || !mean_intrabar_range_pct.is_finite()
+            || !base_volume.is_finite()
+            || !quote_volume.is_finite()
+        {
             return Err("Non-finite derived market feature".into());
         }
         Ok(Self {
-            schema_version: "1.0", pair: "XLM/USDC", resolution: resolution.name,
-            observations: candles.len(), first_bucket_ms: first.bucket_start_ms,
-            last_bucket_ms: last.bucket_start_ms, first_close: first.close, last_close: last.close,
-            cumulative_return_pct, realized_volatility_pct, max_drawdown_pct,
-            mean_intrabar_range_pct, base_volume_xlm: base_volume,
-            quote_volume_usdc: quote_volume, trade_count,
+            schema_version: "1.0",
+            pair: "XLM/USDC",
+            resolution: resolution.name,
+            observations: candles.len(),
+            first_bucket_ms: first.bucket_start_ms,
+            last_bucket_ms: last.bucket_start_ms,
+            first_close: first.close,
+            last_close: last.close,
+            cumulative_return_pct,
+            realized_volatility_pct,
+            max_drawdown_pct,
+            mean_intrabar_range_pct,
+            base_volume_xlm: base_volume,
+            quote_volume_usdc: quote_volume,
+            trade_count,
             freshness_age_ms: now_ms.saturating_sub(last.bucket_start_ms),
         })
     }
@@ -483,10 +675,17 @@ mod feature_tests {
     fn derives_return_volatility_and_drawdown_from_ordered_candles() {
         let resolution = CandleResolution::parse("1h").unwrap();
         let candle = |time, close| Candle {
-            pair: "XLM/USDC", resolution_ms: resolution.millis, bucket_start_ms: time,
-            open: close, high: close * 1.01, low: close * 0.99, close,
-            base_volume_xlm: 10.0, quote_volume_usdc: close * 10.0,
-            trade_count: 2, source: "stellar_horizon_trade_aggregations",
+            pair: "XLM/USDC",
+            resolution_ms: resolution.millis,
+            bucket_start_ms: time,
+            open: close,
+            high: close * 1.01,
+            low: close * 0.99,
+            close,
+            base_volume_xlm: 10.0,
+            quote_volume_usdc: close * 10.0,
+            trade_count: 2,
+            source: "stellar_horizon_trade_aggregations",
         };
         let rows = vec![candle(1_000, 10.0), candle(2_000, 12.0), candle(3_000, 9.0)];
         let features = MarketFeatures::derive(&rows, resolution, 4_000).unwrap();
@@ -557,44 +756,78 @@ pub struct WalletSnapshot {
 
 impl MarketClient {
     pub async fn account_snapshot(&self, account_id: &str) -> Result<WalletSnapshot, String> {
-        if account_id.len() != 56 || !account_id.starts_with('G')
-            || !account_id.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
+        if account_id.len() != 56
+            || !account_id.starts_with('G')
+            || !account_id
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
             return Err("Invalid Stellar public account ID".into());
         }
         let url = format!("{}/accounts/{}", self.horizon_url, account_id);
-        let response = self.http.get(&url).send().await
+        let response = self
+            .http
+            .get(&url)
+            .send()
+            .await
             .map_err(|e| format!("Horizon account request: {e}"))?
-            .error_for_status().map_err(|e| format!("Horizon account HTTP status: {e}"))?;
-        let account: HorizonAccount = response.json().await
+            .error_for_status()
+            .map_err(|e| format!("Horizon account HTTP status: {e}"))?;
+        let account: HorizonAccount = response
+            .json()
+            .await
             .map_err(|e| format!("Horizon account JSON: {e}"))?;
         if account.id != account_id {
             return Err("Horizon account response ID mismatch".into());
         }
         let mut balances = Vec::with_capacity(account.balances.len());
         for balance in account.balances {
-            let amount = balance.balance.parse::<f64>().map_err(|e| format!("Invalid account balance: {e}"))?;
-            let buying = balance.buying_liabilities.parse::<f64>().map_err(|e| format!("Invalid buying liabilities: {e}"))?;
-            let selling = balance.selling_liabilities.parse::<f64>().map_err(|e| format!("Invalid selling liabilities: {e}"))?;
-            if !amount.is_finite() || amount < 0.0 || !buying.is_finite() || buying < 0.0
-                || !selling.is_finite() || selling < 0.0 {
+            let amount = balance
+                .balance
+                .parse::<f64>()
+                .map_err(|e| format!("Invalid account balance: {e}"))?;
+            let buying = balance
+                .buying_liabilities
+                .parse::<f64>()
+                .map_err(|e| format!("Invalid buying liabilities: {e}"))?;
+            let selling = balance
+                .selling_liabilities
+                .parse::<f64>()
+                .map_err(|e| format!("Invalid selling liabilities: {e}"))?;
+            if !amount.is_finite()
+                || amount < 0.0
+                || !buying.is_finite()
+                || buying < 0.0
+                || !selling.is_finite()
+                || selling < 0.0
+            {
                 return Err("Invalid account balance or liabilities".into());
             }
             balances.push(WalletBalance {
-                asset_type: balance.asset_type, asset_code: balance.asset_code,
-                asset_issuer: balance.asset_issuer, balance: balance.balance,
+                asset_type: balance.asset_type,
+                asset_code: balance.asset_code,
+                asset_issuer: balance.asset_issuer,
+                balance: balance.balance,
                 buying_liabilities: balance.buying_liabilities,
                 selling_liabilities: balance.selling_liabilities,
                 is_authorized: balance.is_authorized,
-                is_authorized_to_maintain_liabilities: balance.is_authorized_to_maintain_liabilities,
+                is_authorized_to_maintain_liabilities: balance
+                    .is_authorized_to_maintain_liabilities,
                 is_clawback_enabled: balance.is_clawback_enabled,
             });
         }
-        let retrieved_at_unix_ms = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map_err(|e| format!("System clock: {e}"))?.as_millis();
+        let retrieved_at_unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| format!("System clock: {e}"))?
+            .as_millis();
         Ok(WalletSnapshot {
-            account_id: account.id, sequence: account.sequence,
-            subentry_count: account.subentry_count, last_modified_ledger: account.last_modified_ledger,
-            balances, retrieved_at_unix_ms, network: "stellar-mainnet",
+            account_id: account.id,
+            sequence: account.sequence,
+            subentry_count: account.subentry_count,
+            last_modified_ledger: account.last_modified_ledger,
+            balances,
+            retrieved_at_unix_ms,
+            network: "stellar-mainnet",
             authority: "public_read_only_no_signing",
         })
     }
@@ -620,7 +853,10 @@ struct OperationPageResponse {
     _embedded: OperationPageEmbedded,
 }
 #[derive(Debug, Default, Deserialize)]
-struct OperationPageEmbedded { #[serde(default)] records: Vec<serde_json::Value> }
+struct OperationPageEmbedded {
+    #[serde(default)]
+    records: Vec<serde_json::Value>,
+}
 
 #[derive(Debug, Serialize)]
 pub struct OperationPage {
@@ -630,39 +866,102 @@ pub struct OperationPage {
 }
 
 impl MarketClient {
-    pub async fn operations_page(&self, cursor: Option<&str>, order: &str, limit: u32) -> Result<OperationPage, String> {
+    pub async fn operations_page(
+        &self,
+        cursor: Option<&str>,
+        order: &str,
+        limit: u32,
+    ) -> Result<OperationPage, String> {
         if !(1..=200).contains(&limit) || !matches!(order, "asc" | "desc") {
             return Err("Invalid Horizon operations pagination arguments".into());
         }
         let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
             .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
-        let mut url = base.join("operations")
+        let mut url = base
+            .join("operations")
             .map_err(|e| format!("Invalid Horizon operations URL: {e}"))?;
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("order", order).append_pair("limit", &limit.to_string())
+            query
+                .append_pair("order", order)
+                .append_pair("limit", &limit.to_string())
                 .append_pair("include_failed", "false");
-            if let Some(cursor) = cursor { query.append_pair("cursor", cursor); }
+            if let Some(cursor) = cursor {
+                query.append_pair("cursor", cursor);
+            }
         }
-        let response = self.http.get(url).send().await
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
             .map_err(|e| format!("Horizon operations request: {e}"))?
-            .error_for_status().map_err(|e| format!("Horizon operations HTTP status: {e}"))?;
-        let page: OperationPageResponse = response.json().await
+            .error_for_status()
+            .map_err(|e| format!("Horizon operations HTTP status: {e}"))?;
+        let page: OperationPageResponse = response
+            .json()
+            .await
             .map_err(|e| format!("Horizon operations JSON: {e}"))?;
         let has_more = !page._links.next.href.is_empty();
         let mut records = Vec::with_capacity(page._embedded.records.len());
         for raw in page._embedded.records {
-            let string_field = |name: &str| raw.get(name).and_then(|v| v.as_str()).map(str::to_owned);
-            let paging_token = string_field("paging_token").filter(|v| !v.is_empty())
+            let string_field =
+                |name: &str| raw.get(name).and_then(|v| v.as_str()).map(str::to_owned);
+            let paging_token = string_field("paging_token")
+                .filter(|v| !v.is_empty())
                 .ok_or_else(|| "Horizon operation is missing paging_token".to_owned())?;
             let id = string_field("id").unwrap_or_else(|| paging_token.clone());
-            let operation_type = string_field("type").ok_or_else(|| "Horizon operation is missing type".to_owned())?;
+            let operation_type = string_field("type")
+                .ok_or_else(|| "Horizon operation is missing type".to_owned())?;
             let mut details = serde_json::Map::new();
-            for key in ["amount","asset_type","asset_code","asset_issuer","selling_asset_type","selling_asset_code","selling_asset_issuer","buying_asset_type","buying_asset_code","buying_asset_issuer","source_asset_type","source_asset_code","source_asset_issuer","destination_asset_type","destination_asset_code","destination_asset_issuer","from","to","destination","price","price_r","offer_id","liquidity_pool_id","reserve_a","reserve_b","claimants","balance_id","starting_balance","funder","account","into","path","trustor","trustee","authorize","authorize_to_maintain_liabilities","trustline_flags","liquidity_pool_fee_bp"] {
-                if let Some(value) = raw.get(key) { details.insert(key.to_owned(), value.clone()); }
+            for key in [
+                "amount",
+                "asset_type",
+                "asset_code",
+                "asset_issuer",
+                "selling_asset_type",
+                "selling_asset_code",
+                "selling_asset_issuer",
+                "buying_asset_type",
+                "buying_asset_code",
+                "buying_asset_issuer",
+                "source_asset_type",
+                "source_asset_code",
+                "source_asset_issuer",
+                "destination_asset_type",
+                "destination_asset_code",
+                "destination_asset_issuer",
+                "from",
+                "to",
+                "destination",
+                "price",
+                "price_r",
+                "offer_id",
+                "liquidity_pool_id",
+                "reserve_a",
+                "reserve_b",
+                "claimants",
+                "balance_id",
+                "starting_balance",
+                "funder",
+                "account",
+                "into",
+                "path",
+                "trustor",
+                "trustee",
+                "authorize",
+                "authorize_to_maintain_liabilities",
+                "trustline_flags",
+                "liquidity_pool_fee_bp",
+            ] {
+                if let Some(value) = raw.get(key) {
+                    details.insert(key.to_owned(), value.clone());
+                }
             }
             records.push(StellarOperation {
-                paging_token, id, operation_type,
+                paging_token,
+                id,
+                operation_type,
                 created_at: string_field("created_at"),
                 transaction_hash: string_field("transaction_hash"),
                 successful: raw.get("transaction_successful").and_then(|v| v.as_bool()),
@@ -672,9 +971,15 @@ impl MarketClient {
         }
         let next_cursor = records.last().map(|record| record.paging_token.clone());
         if has_more && next_cursor.is_none() {
-            return Err("Horizon operations page advertises more records but returned no cursor".into());
+            return Err(
+                "Horizon operations page advertises more records but returned no cursor".into(),
+            );
         }
-        Ok(OperationPage { records, next_cursor, has_more })
+        Ok(OperationPage {
+            records,
+            next_cursor,
+            has_more,
+        })
     }
 }
 
@@ -698,7 +1003,10 @@ struct LiquidityPoolPageResponse {
     _embedded: LiquidityPoolPageEmbedded,
 }
 #[derive(Debug, Default, Deserialize)]
-struct LiquidityPoolPageEmbedded { #[serde(default)] records: Vec<serde_json::Value> }
+struct LiquidityPoolPageEmbedded {
+    #[serde(default)]
+    records: Vec<serde_json::Value>,
+}
 
 #[derive(Debug, Serialize)]
 pub struct LiquidityPoolPage {
@@ -708,39 +1016,83 @@ pub struct LiquidityPoolPage {
 }
 
 impl MarketClient {
-    pub async fn liquidity_pool_page(&self, cursor: Option<&str>, limit: u32) -> Result<LiquidityPoolPage, String> {
-        if !(1..=200).contains(&limit) { return Err("Liquidity pool page limit must be between 1 and 200".into()); }
+    pub async fn liquidity_pool_page(
+        &self,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<LiquidityPoolPage, String> {
+        if !(1..=200).contains(&limit) {
+            return Err("Liquidity pool page limit must be between 1 and 200".into());
+        }
         let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
             .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
-        let mut url = base.join("liquidity_pools")
+        let mut url = base
+            .join("liquidity_pools")
             .map_err(|e| format!("Invalid Horizon liquidity-pools URL: {e}"))?;
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("order", "asc").append_pair("limit", &limit.to_string());
-            if let Some(cursor) = cursor { query.append_pair("cursor", cursor); }
+            query
+                .append_pair("order", "asc")
+                .append_pair("limit", &limit.to_string());
+            if let Some(cursor) = cursor {
+                query.append_pair("cursor", cursor);
+            }
         }
-        let response = self.http.get(url).send().await
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
             .map_err(|e| format!("Horizon liquidity-pools request: {e}"))?
-            .error_for_status().map_err(|e| format!("Horizon liquidity-pools HTTP status: {e}"))?;
-        let page: LiquidityPoolPageResponse = response.json().await
+            .error_for_status()
+            .map_err(|e| format!("Horizon liquidity-pools HTTP status: {e}"))?;
+        let page: LiquidityPoolPageResponse = response
+            .json()
+            .await
             .map_err(|e| format!("Horizon liquidity-pools JSON: {e}"))?;
         let has_more = !page._links.next.href.is_empty();
         let mut pools = Vec::with_capacity(page._embedded.records.len());
         for raw in page._embedded.records {
-            let string_field = |name: &str| raw.get(name).and_then(|v| v.as_str()).map(str::to_owned);
-            let pool_id = string_field("id").filter(|v| !v.is_empty())
+            let string_field =
+                |name: &str| raw.get(name).and_then(|v| v.as_str()).map(str::to_owned);
+            let pool_id = string_field("id")
+                .filter(|v| !v.is_empty())
                 .ok_or_else(|| "Horizon liquidity pool is missing id".to_owned())?;
             let paging_token = string_field("paging_token").unwrap_or_else(|| pool_id.clone());
-            let fee_bp = raw.get("fee_bp").and_then(|v| v.as_u64()).and_then(|v| u32::try_from(v).ok());
+            let fee_bp = raw
+                .get("fee_bp")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u32::try_from(v).ok());
             let total_trustlines = raw.get("total_trustlines").and_then(|v| v.as_u64());
             let total_shares = string_field("total_shares");
-            let reserves = raw.get("reserves").cloned().unwrap_or(serde_json::Value::Null);
-            let last_modified_ledger = raw.get("last_modified_ledger").and_then(|v| v.as_u64()).and_then(|v| u32::try_from(v).ok());
+            let reserves = raw
+                .get("reserves")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            let last_modified_ledger = raw
+                .get("last_modified_ledger")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u32::try_from(v).ok());
             let last_modified_time = string_field("last_modified_time");
-            pools.push(StellarLiquidityPool { pool_id, paging_token, fee_bp, total_trustlines, total_shares, reserves, last_modified_ledger, last_modified_time });
+            pools.push(StellarLiquidityPool {
+                pool_id,
+                paging_token,
+                fee_bp,
+                total_trustlines,
+                total_shares,
+                reserves,
+                last_modified_ledger,
+                last_modified_time,
+            });
         }
         let next_cursor = pools.last().map(|pool| pool.paging_token.clone());
-        if has_more && next_cursor.is_none() { return Err("Horizon liquidity-pools page has more records but no cursor".into()); }
-        Ok(LiquidityPoolPage { pools, next_cursor, has_more })
+        if has_more && next_cursor.is_none() {
+            return Err("Horizon liquidity-pools page has more records but no cursor".into());
+        }
+        Ok(LiquidityPoolPage {
+            pools,
+            next_cursor,
+            has_more,
+        })
     }
 }

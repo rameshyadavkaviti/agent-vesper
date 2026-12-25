@@ -1,17 +1,22 @@
 mod market;
+mod risk;
 mod store;
 mod strategy;
-mod risk;
 mod tx_policy;
 
-use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}, Json, Router};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::{env, sync::Arc, time::Instant};
-use subtle::ConstantTimeEq;
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode, header},
+    routing::{get, post},
+};
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
-use store::EventStore;
 use risk::{RiskInput, RiskPolicy};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{env, sync::Arc, time::Instant};
+use store::EventStore;
+use subtle::ConstantTimeEq;
 use tx_policy::{TransactionIntent, validate_intent};
 
 #[derive(Clone)]
@@ -29,33 +34,57 @@ struct AppState {
 struct NewEvent {
     event_type: String,
     summary: String,
-    #[serde(default = "default_source")] source: String,
-    #[serde(default = "default_outcome")] outcome: String,
+    #[serde(default = "default_source")]
+    source: String,
+    #[serde(default = "default_outcome")]
+    outcome: String,
 }
-fn default_source() -> String { "runtime".into() }
-fn default_outcome() -> String { "observed".into() }
+fn default_source() -> String {
+    "runtime".into()
+}
+fn default_outcome() -> String {
+    "observed".into()
+}
 
 #[derive(Deserialize)]
-struct EventQuery { #[serde(default = "default_limit")] limit: u32 }
-fn default_limit() -> u32 { 50 }
+struct EventQuery {
+    #[serde(default = "default_limit")]
+    limit: u32,
+}
+fn default_limit() -> u32 {
+    50
+}
 
 #[derive(Serialize)]
-struct Health { status: &'static str, service: String }
+struct Health {
+    status: &'static str,
+    service: String,
+}
 
 fn parse_kill_switch(value: Option<&str>) -> bool {
     !matches!(value, Some(v) if v.eq_ignore_ascii_case("false"))
 }
 
 fn authorize(headers: &HeaderMap, expected: Option<&str>) -> Result<(), StatusCode> {
-    let Some(expected) = expected else { return Err(StatusCode::SERVICE_UNAVAILABLE) };
-    let Some(value) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
+    let Some(expected) = expected else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Some(value) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
         return Err(StatusCode::UNAUTHORIZED);
     };
-    let Some(supplied) = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")) else {
+    let Some(supplied) = value
+        .strip_prefix("Bearer ")
+        .or_else(|| value.strip_prefix("bearer "))
+    else {
         return Err(StatusCode::UNAUTHORIZED);
     };
-    if supplied.is_empty() || supplied.len() != expected.len()
-        || !bool::from(supplied.as_bytes().ct_eq(expected.as_bytes())) {
+    if supplied.is_empty()
+        || supplied.len() != expected.len()
+        || !bool::from(supplied.as_bytes().ct_eq(expected.as_bytes()))
+    {
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(())
@@ -63,17 +92,28 @@ fn authorize(headers: &HeaderMap, expected: Option<&str>) -> Result<(), StatusCo
 
 fn valid_event(event: &NewEvent) -> bool {
     (2..=80).contains(&event.event_type.len())
-        && event.event_type.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
-        && !event.summary.trim().is_empty() && event.summary.len() <= 500
-        && !event.source.trim().is_empty() && event.source.len() <= 80
-        && matches!(event.outcome.as_str(), "observed" | "success" | "failure" | "warning" | "unknown")
+        && event
+            .event_type
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+        && !event.summary.trim().is_empty()
+        && event.summary.len() <= 500
+        && !event.source.trim().is_empty()
+        && event.source.len() <= 80
+        && matches!(
+            event.outcome.as_str(),
+            "observed" | "success" | "failure" | "warning" | "unknown"
+        )
 }
 
 async fn root() -> Json<Value> {
     Json(json!({"service":"VESPER","runtime":"online","health":"/health"}))
 }
 async fn health(State(s): State<Arc<AppState>>) -> Json<Health> {
-    Json(Health { status: "ok", service: s.service.clone() })
+    Json(Health {
+        status: "ok",
+        service: s.service.clone(),
+    })
 }
 async fn identity(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
@@ -92,7 +132,10 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
         "financial_execution":"locked","kill_switch_active":s.kill_switch_active,"wallet_connected":false
     })))
 }
-async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+async fn capabilities(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "principle":"Capability does not imply authority. External actions require separate policy and approval.",
@@ -125,18 +168,29 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
     })))
 }
 async fn create_event(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Json(e): Json<NewEvent>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(e): Json<NewEvent>,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    if !valid_event(&e) { return Err(StatusCode::UNPROCESSABLE_ENTITY) }
+    if !valid_event(&e) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
     let store = s.store.clone();
-    let event = tokio::task::spawn_blocking(move || store.append(&e.event_type, &e.summary, &e.source, &e.outcome))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "event persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let event = tokio::task::spawn_blocking(move || {
+        store.append(&e.event_type, &e.summary, &e.source, &e.outcome)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "event persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok((StatusCode::CREATED, Json(json!({"event":event}))))
 }
 async fn market_xlm_usdc(
-    State(s): State<Arc<AppState>>, h: HeaderMap
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let snapshot = s.market.xlm_usdc().await.map_err(|error| {
@@ -148,16 +202,24 @@ async fn market_xlm_usdc(
         snapshot.mid_price, snapshot.spread_bps, snapshot.bid_levels, snapshot.ask_levels
     );
     let store = s.store.clone();
-    tokio::task::spawn_blocking(move || store.append(
-        "market.snapshot", &summary, "stellar_horizon_order_book", "observed"
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| {
-          tracing::error!(%error, "market snapshot audit persistence failed");
-          StatusCode::SERVICE_UNAVAILABLE
-      })?;
-    Ok(Json(serde_json::to_value(snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?))
+    tokio::task::spawn_blocking(move || {
+        store.append(
+            "market.snapshot",
+            &summary,
+            "stellar_horizon_order_book",
+            "observed",
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "market snapshot audit persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    Ok(Json(
+        serde_json::to_value(snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    ))
 }
-
 
 #[derive(Deserialize)]
 struct CandleQuery {
@@ -167,45 +229,75 @@ struct CandleQuery {
     #[serde(default = "default_candle_limit")]
     limit: u32,
 }
-fn default_candle_limit() -> u32 { 2000 }
+fn default_candle_limit() -> u32 {
+    2000
+}
 
 #[derive(Deserialize)]
-struct AssetScanQuery { limit: Option<u32> }
+struct AssetScanQuery {
+    limit: Option<u32>,
+}
 
 #[derive(Deserialize)]
-struct EvidenceQuery { #[serde(default = "default_evidence_limit")] limit: u32 }
-fn default_evidence_limit() -> u32 { 100 }
+struct EvidenceQuery {
+    #[serde(default = "default_evidence_limit")]
+    limit: u32,
+}
+fn default_evidence_limit() -> u32 {
+    100
+}
 
 #[derive(Deserialize)]
-struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
+struct FeatureQuery {
+    resolution: Option<String>,
+    lookback: Option<u32>,
+}
 
 #[derive(Deserialize)]
-struct BacktestQuery { resolution: Option<String>, lookback: Option<u32> }
+struct BacktestQuery {
+    resolution: Option<String>,
+    lookback: Option<u32>,
+}
 
 async fn validate_transaction_intent(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Json(intent): Json<TransactionIntent>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(intent): Json<TransactionIntent>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    let expected_source = env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let expected_source =
+        env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let market = s.market.xlm_usdc().await.map_err(|error| {
-        tracing::warn!(%error, "intent validation market snapshot failed"); StatusCode::BAD_GATEWAY
+        tracing::warn!(%error, "intent validation market snapshot failed");
+        StatusCode::BAD_GATEWAY
     })?;
     let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
-    let mut validation = validate_intent(&intent, &expected_source, mid, now, &RiskPolicy::default());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
+    let mut validation =
+        validate_intent(&intent, &expected_source, mid, now, &RiskPolicy::default());
     if s.kill_switch_active {
         validation.valid_for_signer_review = false;
         validation.violations.push("global_kill_switch_active");
     }
     let store = s.store.clone();
     let evidence_ids = intent.evidence_ids.clone();
-    let evidence_ok = tokio::task::spawn_blocking(move || store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "intent evidence reference check failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let evidence_ok = tokio::task::spawn_blocking(move || {
+        store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "intent evidence reference check failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     if !evidence_ok {
         validation.valid_for_signer_review = false;
-        validation.violations.push("missing_stale_or_incomplete_evidence_bundle");
+        validation
+            .violations
+            .push("missing_stale_or_incomplete_evidence_bundle");
     }
     let source_key = intent.intent_id.clone();
     let payload = json!({
@@ -215,25 +307,46 @@ async fn validate_transaction_intent(
     });
     let store = s.store.clone();
     let saved = payload.clone();
-    let inserted = tokio::task::spawn_blocking(move || store.record_evidence_once(
-        "transaction.intent_validation", "vesper_transaction_policy", &source_key,
-        Some(now), now, &saved
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| { tracing::error!(%error, "intent validation evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    if !inserted { return Err(StatusCode::CONFLICT); }
+    let inserted = tokio::task::spawn_blocking(move || {
+        store.record_evidence_once(
+            "transaction.intent_validation",
+            "vesper_transaction_policy",
+            &source_key,
+            Some(now),
+            now,
+            &saved,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "intent validation evidence persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    if !inserted {
+        return Err(StatusCode::CONFLICT);
+    }
     Ok(Json(payload))
 }
 
 async fn portfolio_observe(
-    State(s): State<Arc<AppState>>, h: HeaderMap
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    let account_id = env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let account = s.market.account_snapshot(&account_id).await.map_err(|error| {
-        tracing::warn!(%error, "Portfolio account observation failed"); StatusCode::BAD_GATEWAY
-    })?;
+    let account_id =
+        env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let account = s
+        .market
+        .account_snapshot(&account_id)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Portfolio account observation failed");
+            StatusCode::BAD_GATEWAY
+        })?;
     let market = s.market.xlm_usdc().await.map_err(|error| {
-        tracing::warn!(%error, "Portfolio market price retrieval failed"); StatusCode::BAD_GATEWAY
+        tracing::warn!(%error, "Portfolio market price retrieval failed");
+        StatusCode::BAD_GATEWAY
     })?;
     let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     let mut xlm_balance = 0.0_f64;
@@ -242,12 +355,20 @@ async fn portfolio_observe(
     let mut usdc_selling_liabilities = 0.0_f64;
     let mut unpriced_assets = Vec::new();
     for balance in &account.balances {
-        let amount = balance.balance.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
-        let selling = balance.selling_liabilities.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let amount = balance
+            .balance
+            .parse::<f64>()
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let selling = balance
+            .selling_liabilities
+            .parse::<f64>()
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
         if balance.asset_type == "native" {
             xlm_balance += amount;
             xlm_selling_liabilities += selling;
-        } else if balance.asset_code.as_deref() == Some("USDC") && balance.asset_issuer.as_deref() == Some(USDC_ISSUER) {
+        } else if balance.asset_code.as_deref() == Some("USDC")
+            && balance.asset_issuer.as_deref() == Some(USDC_ISSUER)
+        {
             usdc_balance += amount;
             usdc_selling_liabilities += selling;
         } else if amount > 0.0 {
@@ -257,12 +378,26 @@ async fn portfolio_observe(
     let xlm_value = xlm_balance * mid;
     let usdc_value = usdc_balance;
     let valued_total = xlm_value + usdc_value;
-    if !xlm_value.is_finite() || !valued_total.is_finite() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
-    let valuation_coverage = if unpriced_assets.is_empty() { "complete_for_returned_account_balances_only" } else { "partial" };
-    let xlm_weight_pct = if valued_total > 0.0 { xlm_value / valued_total * 100.0 } else { 0.0 };
+    if !xlm_value.is_finite() || !valued_total.is_finite() {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let valuation_coverage = if unpriced_assets.is_empty() {
+        "complete_for_returned_account_balances_only"
+    } else {
+        "partial"
+    };
+    let xlm_weight_pct = if valued_total > 0.0 {
+        xlm_value / valued_total * 100.0
+    } else {
+        0.0
+    };
     let mut warnings = Vec::new();
-    if !unpriced_assets.is_empty() { warnings.push("Portfolio valuation is partial because non-XLM/USDC assets are not priced."); }
-    if xlm_weight_pct >= 80.0 { warnings.push("XLM concentration is at least 80 percent of the valued subset."); }
+    if !unpriced_assets.is_empty() {
+        warnings.push("Portfolio valuation is partial because non-XLM/USDC assets are not priced.");
+    }
+    if xlm_weight_pct >= 80.0 {
+        warnings.push("XLM concentration is at least 80 percent of the valued subset.");
+    }
     warnings.push("XLM unencumbered balance estimate does not subtract the required native reserve; do not treat it as spendable balance.");
     warnings.push("Valuation excludes claimable balances, liquidity-pool positions, Soroban positions, and off-chain holdings.");
     let retrieved_at = account.retrieved_at_unix_ms as i64;
@@ -282,53 +417,89 @@ async fn portfolio_observe(
     let source_key = format!("{}:{}", account_id, retrieved_at);
     let store = s.store.clone();
     let saved = portfolio.clone();
-    tokio::task::spawn_blocking(move || store.record_evidence(
-        "portfolio.observation", "vesper_portfolio_observer", &source_key,
-        Some(retrieved_at), retrieved_at, &saved
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| { tracing::error!(%error, "portfolio evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "portfolio.observation",
+            "vesper_portfolio_observer",
+            &source_key,
+            Some(retrieved_at),
+            retrieved_at,
+            &saved,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "portfolio evidence persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(portfolio))
 }
 
 async fn wallet_observe(
-    State(s): State<Arc<AppState>>, h: HeaderMap
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    let account_id = env::var("STELLAR_ACCOUNT_PUBLIC_KEY")
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let snapshot = s.market.account_snapshot(&account_id).await.map_err(|error| {
-        tracing::warn!(%error, "Stellar public account observation failed");
-        StatusCode::BAD_GATEWAY
-    })?;
+    let account_id =
+        env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let snapshot = s
+        .market
+        .account_snapshot(&account_id)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Stellar public account observation failed");
+            StatusCode::BAD_GATEWAY
+        })?;
     let payload = serde_json::to_value(&snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let store = s.store.clone();
     let saved = payload.clone();
     let key = snapshot.account_id.clone();
     let event_time = snapshot.retrieved_at_unix_ms as i64;
-    tokio::task::spawn_blocking(move || store.record_evidence(
-        "stellar.account_snapshot", "stellar_horizon_account", &key,
-        Some(event_time), event_time, &saved
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| { tracing::error!(%error, "wallet observation evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    Ok(Json(json!({"account":payload,"authority":"public_read_only_no_signing"})))
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "stellar.account_snapshot",
+            "stellar_horizon_account",
+            &key,
+            Some(event_time),
+            event_time,
+            &saved,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "wallet observation evidence persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    Ok(Json(
+        json!({"account":payload,"authority":"public_read_only_no_signing"}),
+    ))
 }
 
 async fn risk_policy(
-    State(s): State<Arc<AppState>>, h: HeaderMap
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let policy = RiskPolicy::default();
     let value = serde_json::to_value(policy).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(json!({"policy":value,"status":"provisional_engineering_defaults","live_execution":"disabled","kill_switch_active":s.kill_switch_active})))
+    Ok(Json(
+        json!({"policy":value,"status":"provisional_engineering_defaults","live_execution":"disabled","kill_switch_active":s.kill_switch_active}),
+    ))
 }
 
 async fn risk_evaluate(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Json(input): Json<RiskInput>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(input): Json<RiskInput>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let mut input = input;
     input.kill_switch_active |= s.kill_switch_active;
-    let decision = RiskPolicy::default().evaluate(&input).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let decision = RiskPolicy::default()
+        .evaluate(&input)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     Ok(Json(json!({
         "decision":decision,
         "input_provenance":"caller_supplied_hypothetical_values",
@@ -337,70 +508,137 @@ async fn risk_evaluate(
 }
 
 async fn walk_forward_backtest(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<BacktestQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<BacktestQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let resolution = CandleResolution::parse(q.resolution.as_deref().unwrap_or("1h"))
         .ok_or(StatusCode::BAD_REQUEST)?;
     let lookback = q.lookback.unwrap_or(500);
-    if !(30..=2000).contains(&lookback) { return Err(StatusCode::BAD_REQUEST); }
+    if !(30..=2000).contains(&lookback) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
-    let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "walk-forward candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let candles =
+        tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|error| {
+                tracing::error!(%error, "walk-forward candle query failed");
+                StatusCode::SERVICE_UNAVAILABLE
+            })?;
     let report = strategy::walk_forward_validate(&candles, 3, 10_000.0, 0.10, 10.0, 5.0)
         .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     let gate = risk::assess_walk_forward(&report);
-    let source_key = format!("XLM/USDC:{}:{}:{}", resolution.millis, report.folds.first().map(|f| f.evaluation_start_ms).unwrap_or(0), report.folds.last().map(|f| f.evaluation_end_ms).unwrap_or(0));
+    let source_key = format!(
+        "XLM/USDC:{}:{}:{}",
+        resolution.millis,
+        report
+            .folds
+            .first()
+            .map(|f| f.evaluation_start_ms)
+            .unwrap_or(0),
+        report
+            .folds
+            .last()
+            .map(|f| f.evaluation_end_ms)
+            .unwrap_or(0)
+    );
     let payload = json!({"report":report,"risk_gate":gate,"execution_authority":"none","mode":"walk_forward_simulation_only"});
     let as_of = candles.last().map(|c| c.bucket_start_ms);
     let store = s.store.clone();
     let saved = payload.clone();
-    tokio::task::spawn_blocking(move || store.record_evidence(
-        "strategy.walk_forward", "vesper_walk_forward_engine", &source_key, as_of,
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64,
-        &saved
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| { tracing::error!(%error, "walk-forward evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "strategy.walk_forward",
+            "vesper_walk_forward_engine",
+            &source_key,
+            as_of,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64,
+            &saved,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "walk-forward evidence persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(payload))
 }
 
 async fn paper_backtest(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<BacktestQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<BacktestQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let resolution = CandleResolution::parse(q.resolution.as_deref().unwrap_or("1h"))
         .ok_or(StatusCode::BAD_REQUEST)?;
     let lookback = q.lookback.unwrap_or(500);
-    if !(21..=2000).contains(&lookback) { return Err(StatusCode::BAD_REQUEST); }
+    if !(21..=2000).contains(&lookback) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
-    let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "paper backtest candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let candles =
+        tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|error| {
+                tracing::error!(%error, "paper backtest candle query failed");
+                StatusCode::SERVICE_UNAVAILABLE
+            })?;
     let report = strategy::sma_cross_backtest(&candles, 10_000.0, 0.10, 10.0, 5.0)
         .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-    let report_payload = serde_json::to_value(&report).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let report_payload =
+        serde_json::to_value(&report).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let risk_gate = risk::assess_paper_strategy(&report);
     let payload = json!({"report":report_payload,"risk_gate":risk_gate,"execution_authority":"none","mode":"paper_only"});
     let as_of = candles.last().map(|c| c.bucket_start_ms);
-    let source_key = format!("{}:{}:{}:{}", report.pair, report.resolution_ms, report.strategy_version, as_of.unwrap_or(0));
+    let source_key = format!(
+        "{}:{}:{}:{}",
+        report.pair,
+        report.resolution_ms,
+        report.strategy_version,
+        as_of.unwrap_or(0)
+    );
     let store = s.store.clone();
     let saved = payload.clone();
-    tokio::task::spawn_blocking(move || store.record_evidence(
-        "strategy.paper_backtest", "vesper_paper_engine", &source_key, as_of,
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64,
-        &saved
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| { tracing::error!(%error, "paper backtest evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "strategy.paper_backtest",
+            "vesper_paper_engine",
+            &source_key,
+            as_of,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64,
+            &saved,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "paper backtest evidence persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(payload))
 }
 
 async fn market_analysis(
-    State(s): State<Arc<AppState>>, h: HeaderMap
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
     let mut timeframes = Vec::new();
     let mut returns = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -408,20 +646,32 @@ async fn market_analysis(
     for name in ["1h", "1d", "1w"] {
         let resolution = CandleResolution::parse(name).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
         let store = s.store.clone();
-        let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, 24))
-            .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .map_err(|error| { tracing::error!(%error, "analysis candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+        let candles =
+            tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, 24))
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .map_err(|error| {
+                    tracing::error!(%error, "analysis candle query failed");
+                    StatusCode::SERVICE_UNAVAILABLE
+                })?;
         match MarketFeatures::derive(&candles, resolution, now) {
             Ok(features) => {
                 latest_bucket = latest_bucket.max(features.last_bucket_ms);
                 if features.freshness_age_ms > 2 * resolution.millis {
-                    warnings.push(format!("{} data is stale relative to two candle intervals", name));
+                    warnings.push(format!(
+                        "{} data is stale relative to two candle intervals",
+                        name
+                    ));
                 }
                 if features.max_drawdown_pct >= 5.0 {
-                    warnings.push(format!("{} window contains a drawdown of at least 5 percent", name));
+                    warnings.push(format!(
+                        "{} window contains a drawdown of at least 5 percent",
+                        name
+                    ));
                 }
                 returns.push(features.cumulative_return_pct);
-                timeframes.push(json!({"resolution":name,"status":"available","features":features}));
+                timeframes
+                    .push(json!({"resolution":name,"status":"available","features":features}));
             }
             Err(_) => timeframes.push(json!({"resolution":name,"status":"insufficient_history"})),
         }
@@ -435,7 +685,9 @@ async fn market_analysis(
     } else {
         "mixed_alignment"
     };
-    if warnings.is_empty() { warnings.push("No configured data-quality or drawdown warning was triggered; this is not evidence of low risk.".into()); }
+    if warnings.is_empty() {
+        warnings.push("No configured data-quality or drawdown warning was triggered; this is not evidence of low risk.".into());
+    }
     let analysis = json!({
         "schema_version":"1.0","pair":"XLM/USDC","network":"stellar-mainnet",
         "as_of_unix_ms":now,"analysis_type":"deterministic_multi_timeframe_market_structure",
@@ -451,80 +703,157 @@ async fn market_analysis(
     let store = s.store.clone();
     let payload = analysis.clone();
     let source_key = format!("XLM/USDC:multi_tf:{}", latest_bucket);
-    tokio::task::spawn_blocking(move || store.record_evidence(
-        "market.analysis", "vesper_deterministic_analysis", &source_key,
-        if latest_bucket > 0 { Some(latest_bucket) } else { None }, now, &payload
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| { tracing::error!(%error, "analysis evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "market.analysis",
+            "vesper_deterministic_analysis",
+            &source_key,
+            if latest_bucket > 0 {
+                Some(latest_bucket)
+            } else {
+                None
+            },
+            now,
+            &payload,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "analysis evidence persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(analysis))
 }
 
 async fn market_features(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<FeatureQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<FeatureQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let resolution_name = q.resolution.as_deref().unwrap_or("1h");
     let resolution = CandleResolution::parse(resolution_name).ok_or(StatusCode::BAD_REQUEST)?;
     let lookback = q.lookback.unwrap_or(24);
-    if !(2..=2000).contains(&lookback) { return Err(StatusCode::BAD_REQUEST); }
+    if !(2..=2000).contains(&lookback) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
-    let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "feature candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let candles =
+        tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|error| {
+                tracing::error!(%error, "feature candle query failed");
+                StatusCode::SERVICE_UNAVAILABLE
+            })?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
     let features = MarketFeatures::derive(&candles, resolution, now)
         .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     let payload = serde_json::to_value(&features).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let source_key = format!("{}:{}:{}", features.pair, features.resolution, features.last_bucket_ms);
+    let source_key = format!(
+        "{}:{}:{}",
+        features.pair, features.resolution, features.last_bucket_ms
+    );
     let store = s.store.clone();
     let saved = payload.clone();
-    tokio::task::spawn_blocking(move || store.record_evidence(
-        "market.features", "vesper_feature_engine", &source_key,
-        Some(features.last_bucket_ms), now, &saved
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|error| { tracing::error!(%error, "derived feature persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    Ok(Json(json!({"features":payload,"evidence_source":"vesper_feature_engine","authority":"read_only"})))
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "market.features",
+            "vesper_feature_engine",
+            &source_key,
+            Some(features.last_bucket_ms),
+            now,
+            &saved,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "derived feature persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    Ok(Json(
+        json!({"features":payload,"evidence_source":"vesper_feature_engine","authority":"read_only"}),
+    ))
 }
 
 async fn evidence(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EvidenceQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<EvidenceQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    if !(1..=200).contains(&q.limit) { return Err(StatusCode::BAD_REQUEST); }
+    if !(1..=200).contains(&q.limit) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
     let rows = tokio::task::spawn_blocking(move || store.recent_evidence(q.limit))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "evidence query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "evidence query failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
     let returned = rows.len();
     let store = s.store.clone();
     let count = tokio::task::spawn_blocking(move || store.evidence_count())
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "evidence count failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    Ok(Json(json!({"evidence":rows,"returned":returned,"total":count,"limit":q.limit})))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "evidence count failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    Ok(Json(
+        json!({"evidence":rows,"returned":returned,"total":count,"limit":q.limit}),
+    ))
 }
 
 async fn scan_stellar_liquidity_pools(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<AssetScanQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let limit = q.limit.unwrap_or(200);
-    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    if !(1..=200).contains(&limit) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
     let cursor = tokio::task::spawn_blocking(move || store.liquidity_pool_scan_cursor())
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "liquidity pool cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    let page = s.market.liquidity_pool_page(cursor.as_deref(), limit).await.map_err(|error| {
-        tracing::warn!(%error, "Stellar liquidity pool page retrieval failed"); StatusCode::BAD_GATEWAY
-    })?;
-    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "liquidity pool cursor query failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    let page = s
+        .market
+        .liquidity_pool_page(cursor.as_deref(), limit)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Stellar liquidity pool page retrieval failed");
+            StatusCode::BAD_GATEWAY
+        })?;
+    let scanned_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
     let store = s.store.clone();
     let pools = page.pools.clone();
     let next_cursor = page.next_cursor.clone();
-    let persisted = tokio::task::spawn_blocking(move || store.persist_liquidity_pool_page(&pools, next_cursor.as_deref(), page.has_more, scanned_at))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "liquidity pool evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let persisted = tokio::task::spawn_blocking(move || {
+        store.persist_liquidity_pool_page(&pools, next_cursor.as_deref(), page.has_more, scanned_at)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "liquidity pool evidence persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(json!({
         "stream":"stellar_liquidity_pools","received":page.pools.len(),"upserted":persisted,
         "has_more":page.has_more,"next_cursor":page.next_cursor,
@@ -534,38 +863,72 @@ async fn scan_stellar_liquidity_pools(
 }
 
 async fn scan_stellar_operations(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<AssetScanQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let limit = q.limit.unwrap_or(200);
-    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    if !(1..=200).contains(&limit) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
     let cursor = tokio::task::spawn_blocking(move || store.operation_scan_cursor())
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "operations cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
-    if cursor.is_none() {
-        let latest = s.market.operations_page(None, "desc", 1).await.map_err(|error| {
-            tracing::warn!(%error, "initial Stellar operations cursor retrieval failed"); StatusCode::BAD_GATEWAY
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "operations cursor query failed");
+            StatusCode::SERVICE_UNAVAILABLE
         })?;
+    let scanned_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
+    if cursor.is_none() {
+        let latest = s
+            .market
+            .operations_page(None, "desc", 1)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "initial Stellar operations cursor retrieval failed");
+                StatusCode::BAD_GATEWAY
+            })?;
         let initial_cursor = latest.next_cursor.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         let store = s.store.clone();
         let saved_cursor = initial_cursor.clone();
-        tokio::task::spawn_blocking(move || store.set_scan_cursor("operations", &saved_cursor, scanned_at))
-            .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .map_err(|error| { tracing::error!(%error, "initial operations cursor persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-        return Ok(Json(json!({"stream":"stellar_operations","initialized":true,"received":0,"cursor":initial_cursor,"next_action":"Call again to ingest newly closed-ledger operations.","authority":"read_only"})));
+        tokio::task::spawn_blocking(move || {
+            store.set_scan_cursor("operations", &saved_cursor, scanned_at)
+        })
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "initial operations cursor persistence failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+        return Ok(Json(
+            json!({"stream":"stellar_operations","initialized":true,"received":0,"cursor":initial_cursor,"next_action":"Call again to ingest newly closed-ledger operations.","authority":"read_only"}),
+        ));
     }
-    let page = s.market.operations_page(cursor.as_deref(), "asc", limit).await.map_err(|error| {
-        tracing::warn!(%error, "Stellar operations page retrieval failed"); StatusCode::BAD_GATEWAY
-    })?;
+    let page = s
+        .market
+        .operations_page(cursor.as_deref(), "asc", limit)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Stellar operations page retrieval failed");
+            StatusCode::BAD_GATEWAY
+        })?;
     let store = s.store.clone();
     let records = page.records.clone();
     let next_cursor = page.next_cursor.clone();
-    let persisted = tokio::task::spawn_blocking(move || store.persist_operation_page(&records, next_cursor.as_deref(), scanned_at))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "Stellar operations persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let persisted = tokio::task::spawn_blocking(move || {
+        store.persist_operation_page(&records, next_cursor.as_deref(), scanned_at)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "Stellar operations persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(json!({
         "stream":"stellar_operations","initialized":false,"received":page.records.len(),
         "upserted":persisted,"has_more":page.has_more,"cursor":page.next_cursor.or(cursor),
@@ -574,31 +937,55 @@ async fn scan_stellar_operations(
 }
 
 async fn scan_stellar_assets(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<AssetScanQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let limit = q.limit.unwrap_or(200);
-    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    if !(1..=200).contains(&limit) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
     let cursor = tokio::task::spawn_blocking(move || store.asset_scan_cursor())
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "asset scan cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    let page = s.market.asset_page(cursor.as_deref(), limit).await.map_err(|error| {
-        tracing::warn!(%error, "Stellar asset catalogue page retrieval failed");
-        StatusCode::BAD_GATEWAY
-    })?;
-    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "asset scan cursor query failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    let page = s
+        .market
+        .asset_page(cursor.as_deref(), limit)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Stellar asset catalogue page retrieval failed");
+            StatusCode::BAD_GATEWAY
+        })?;
+    let scanned_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
     let store = s.store.clone();
     let assets = page.assets.clone();
     let next_cursor = page.next_cursor.clone();
-    let persisted = tokio::task::spawn_blocking(move || store.persist_asset_page(&assets, next_cursor.as_deref(), page.has_more, scanned_at))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "Stellar asset page persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let persisted = tokio::task::spawn_blocking(move || {
+        store.persist_asset_page(&assets, next_cursor.as_deref(), page.has_more, scanned_at)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "Stellar asset page persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     let store = s.store.clone();
     let total = tokio::task::spawn_blocking(move || store.asset_count())
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "Stellar asset count failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "Stellar asset count failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
     Ok(Json(json!({
         "stream":"stellar_assets","network":"mainnet","received":page.assets.len(),
         "upserted":persisted,"catalogue_total":total,"has_more":page.has_more,
@@ -609,42 +996,74 @@ async fn scan_stellar_assets(
 }
 
 async fn market_candles(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<CandleQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<CandleQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    if !(1..=2000).contains(&q.limit) { return Err(StatusCode::BAD_REQUEST); }
+    if !(1..=2000).contains(&q.limit) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let resolution = CandleResolution::parse(&q.resolution).ok_or(StatusCode::BAD_REQUEST)?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
     let requested_end = q.end_time.unwrap_or(now);
-    if requested_end > now { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    if requested_end > now {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
     let end = requested_end.div_euclid(resolution.millis) * resolution.millis;
     let explicit_start = q.start_time;
     let store_for_checkpoint = s.store.clone();
-    let watermark = tokio::task::spawn_blocking(move || store_for_checkpoint.candle_watermark(resolution.millis))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "candle watermark query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    let requested_start = explicit_start.unwrap_or_else(|| watermark
-        .map(|w| w.saturating_sub(2 * resolution.millis))
-        .unwrap_or_else(|| end.saturating_sub(resolution.max_window_ms)));
+    let watermark = tokio::task::spawn_blocking(move || {
+        store_for_checkpoint.candle_watermark(resolution.millis)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "candle watermark query failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    let requested_start = explicit_start.unwrap_or_else(|| {
+        watermark
+            .map(|w| w.saturating_sub(2 * resolution.millis))
+            .unwrap_or_else(|| end.saturating_sub(resolution.max_window_ms))
+    });
     let start = requested_start.div_euclid(resolution.millis) * resolution.millis;
     if start < 0 || end <= start || end - start > resolution.max_window_ms {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let candles = s.market.trade_candles(resolution, start, end).await.map_err(|error| {
-        tracing::warn!(%error, "Stellar historical candle retrieval failed");
-        StatusCode::BAD_GATEWAY
-    })?;
+    let candles = s
+        .market
+        .trade_candles(resolution, start, end)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Stellar historical candle retrieval failed");
+            StatusCode::BAD_GATEWAY
+        })?;
     let retrieved_at = now;
     let store = s.store.clone();
     let persisted = candles.clone();
-    let stored = tokio::task::spawn_blocking(move || store.upsert_candles(&persisted, resolution.millis, end, retrieved_at))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "candle persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let stored = tokio::task::spawn_blocking(move || {
+        store.upsert_candles(&persisted, resolution.millis, end, retrieved_at)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "candle persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     let store = s.store.clone();
-    let rows = tokio::task::spawn_blocking(move || store.recent_candles(resolution.millis, start, end, q.limit))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let rows = tokio::task::spawn_blocking(move || {
+        store.recent_candles(resolution.millis, start, end, q.limit)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "candle query failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
     Ok(Json(json!({
         "pair":"XLM/USDC","resolution":resolution.name,"resolution_ms":resolution.millis,
         "start_time":start,"end_time":end,"received":candles.len(),"upserted":stored,
@@ -654,50 +1073,78 @@ async fn market_candles(
 }
 
 async fn events(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EventQuery>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<EventQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    if !(1..=100).contains(&q.limit) { return Err(StatusCode::BAD_REQUEST) }
+    if !(1..=100).contains(&q.limit) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let store = s.store.clone();
     let rows = tokio::task::spawn_blocking(move || store.recent(q.limit))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| { tracing::error!(%error, "event query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "event query failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
     Ok(Json(json!({"events":rows,"limit":q.limit})))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .with_target(false).init();
-    let port = env::var("PORT").unwrap_or_else(|_| "8080".into()).parse::<u16>()?;
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .with_target(false)
+        .init();
+    let port = env::var("PORT")
+        .unwrap_or_else(|_| "8080".into())
+        .parse::<u16>()?;
     let data_dir = env::var("VESPER_DATA_DIR").unwrap_or_else(|_| "/data".into());
     std::fs::create_dir_all(&data_dir)?;
     let store = EventStore::new(std::path::PathBuf::from(data_dir).join("vesper.sqlite3"));
     store.initialize()?;
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
     if !network.eq_ignore_ascii_case("mainnet") {
-        return Err(format!("Unsupported STELLAR_NETWORK={network}; this runtime is configured for mainnet only").into());
+        return Err(format!(
+            "Unsupported STELLAR_NETWORK={network}; this runtime is configured for mainnet only"
+        )
+        .into());
     }
     let horizon_url = env::var("STELLAR_HORIZON_URL")
         .or_else(|_| env::var("VESPER_HORIZON_URL"))
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
     let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
-    let token = env::var("VESPER_API_TOKEN").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let token = env::var("VESPER_API_TOKEN")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
     let state = Arc::new(AppState {
-        token, service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
-        store, market, kill_switch_active, started: Instant::now(),
+        token,
+        service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
+        store,
+        market,
+        kill_switch_active,
+        started: Instant::now(),
     });
     let app = Router::new()
-        .route("/", get(root)).route("/health", get(health))
-        .route("/v1/identity", get(identity)).route("/v1/status", get(status))
+        .route("/", get(root))
+        .route("/health", get(health))
+        .route("/v1/identity", get(identity))
+        .route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/stellar/operations/scan", get(scan_stellar_operations))
-        .route("/v1/stellar/liquidity-pools/scan", get(scan_stellar_liquidity_pools))
+        .route(
+            "/v1/stellar/liquidity-pools/scan",
+            get(scan_stellar_liquidity_pools),
+        )
         .route("/v1/evidence", get(evidence))
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))
@@ -705,31 +1152,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/strategies/walk-forward", get(walk_forward_backtest))
         .route("/v1/wallet/observe", get(wallet_observe))
         .route("/v1/portfolio/observe", get(portfolio_observe))
-        .route("/v1/transactions/intent/validate", post(validate_transaction_intent))
+        .route(
+            "/v1/transactions/intent/validate",
+            post(validate_transaction_intent),
+        )
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     tracing::info!(port, "VESPER Rust runtime listening");
-    axum::serve(listener, app).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn missing_token_fails_closed() {
-        assert_eq!(authorize(&HeaderMap::new(), None), Err(StatusCode::SERVICE_UNAVAILABLE));
+    #[test]
+    fn missing_token_fails_closed() {
+        assert_eq!(
+            authorize(&HeaderMap::new(), None),
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        );
     }
-    #[test] fn bearer_token_is_checked() {
+    #[test]
+    fn bearer_token_is_checked() {
         let mut h = HeaderMap::new();
         h.insert(header::AUTHORIZATION, "Bearer secret".parse().unwrap());
         assert_eq!(authorize(&h, Some("secret")), Ok(()));
         assert_eq!(authorize(&h, Some("other")), Err(StatusCode::UNAUTHORIZED));
     }
-    #[test] fn invalid_event_outcome_is_rejected() {
-        let e = NewEvent { event_type:"trade".into(), summary:"x".into(), source:"test".into(), outcome:"maybe".into() };
+    #[test]
+    fn invalid_event_outcome_is_rejected() {
+        let e = NewEvent {
+            event_type: "trade".into(),
+            summary: "x".into(),
+            source: "test".into(),
+            outcome: "maybe".into(),
+        };
         assert!(!valid_event(&e));
     }
     #[test]

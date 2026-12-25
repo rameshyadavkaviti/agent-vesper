@@ -1,10 +1,12 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::market::{Candle, StellarAsset, StellarLiquidityPool, StellarOperation};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use crate::market::{Candle, StellarAsset, StellarOperation, StellarLiquidityPool};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
-pub struct EventStore { path: PathBuf }
+pub struct EventStore {
+    path: PathBuf,
+}
 
 #[derive(Debug, Serialize)]
 pub struct Event {
@@ -17,7 +19,9 @@ pub struct Event {
 }
 
 impl EventStore {
-    pub fn new(path: PathBuf) -> Self { Self { path } }
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
 
     fn connect(&self) -> rusqlite::Result<Connection> {
         let db = Connection::open(&self.path)?;
@@ -72,7 +76,13 @@ impl EventStore {
         )
     }
 
-    pub fn append(&self, event_type: &str, summary: &str, source: &str, outcome: &str) -> rusqlite::Result<Event> {
+    pub fn append(
+        &self,
+        event_type: &str,
+        summary: &str,
+        source: &str,
+        outcome: &str,
+    ) -> rusqlite::Result<Event> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         tx.execute(
@@ -83,27 +93,47 @@ impl EventStore {
         let event = tx.query_row(
             "SELECT id,event_type,summary,source,outcome,created_at FROM events WHERE id=?1",
             [id],
-            |r| Ok(Event {
-                id: r.get(0)?, event_type: r.get(1)?, summary: r.get(2)?,
-                source: r.get(3)?, outcome: r.get(4)?, created_at: r.get(5)?
-            }),
+            |r| {
+                Ok(Event {
+                    id: r.get(0)?,
+                    event_type: r.get(1)?,
+                    summary: r.get(2)?,
+                    source: r.get(3)?,
+                    outcome: r.get(4)?,
+                    created_at: r.get(5)?,
+                })
+            },
         )?;
         tx.commit()?;
         Ok(event)
     }
 
-
     pub fn liquidity_pool_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
         let db = self.connect()?;
-        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='liquidity_pools'", [], |r| r.get::<_, String>(0)).optional()
+        db.query_row(
+            "SELECT cursor FROM stellar_scan_state WHERE stream='liquidity_pools'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
     }
 
     pub fn operation_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
         let db = self.connect()?;
-        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='operations'", [], |r| r.get::<_, String>(0)).optional()
+        db.query_row(
+            "SELECT cursor FROM stellar_scan_state WHERE stream='operations'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
     }
 
-    pub fn set_scan_cursor(&self, stream: &str, cursor: &str, scanned_at_ms: i64) -> rusqlite::Result<()> {
+    pub fn set_scan_cursor(
+        &self,
+        stream: &str,
+        cursor: &str,
+        scanned_at_ms: i64,
+    ) -> rusqlite::Result<()> {
         let db = self.connect()?;
         db.execute(
             "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES(?1,?2,?3) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
@@ -112,7 +142,13 @@ impl EventStore {
         Ok(())
     }
 
-    pub fn persist_liquidity_pool_page(&self, pools: &[StellarLiquidityPool], next_cursor: Option<&str>, has_more: bool, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+    pub fn persist_liquidity_pool_page(
+        &self,
+        pools: &[StellarLiquidityPool],
+        next_cursor: Option<&str>,
+        has_more: bool,
+        scanned_at_ms: i64,
+    ) -> rusqlite::Result<usize> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let mut changed = 0;
@@ -132,13 +168,21 @@ impl EventStore {
                 params![cursor,scanned_at_ms],
             )?;
         } else {
-            tx.execute("DELETE FROM stellar_scan_state WHERE stream='liquidity_pools'", [])?;
+            tx.execute(
+                "DELETE FROM stellar_scan_state WHERE stream='liquidity_pools'",
+                [],
+            )?;
         }
         tx.commit()?;
         Ok(changed)
     }
 
-    pub fn persist_operation_page(&self, records: &[StellarOperation], next_cursor: Option<&str>, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+    pub fn persist_operation_page(
+        &self,
+        records: &[StellarOperation],
+        next_cursor: Option<&str>,
+        scanned_at_ms: i64,
+    ) -> rusqlite::Result<usize> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let mut changed = 0;
@@ -165,10 +209,21 @@ impl EventStore {
 
     pub fn asset_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
         let db = self.connect()?;
-        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='assets'", [], |r| r.get::<_, String>(0)).optional()
+        db.query_row(
+            "SELECT cursor FROM stellar_scan_state WHERE stream='assets'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
     }
 
-    pub fn persist_asset_page(&self, assets: &[StellarAsset], next_cursor: Option<&str>, has_more: bool, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+    pub fn persist_asset_page(
+        &self,
+        assets: &[StellarAsset],
+        next_cursor: Option<&str>,
+        has_more: bool,
+        scanned_at_ms: i64,
+    ) -> rusqlite::Result<usize> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let mut changed = 0;
@@ -203,8 +258,13 @@ impl EventStore {
         let mut stmt = db.prepare("SELECT id,kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence FROM evidence ORDER BY id DESC LIMIT ?1")?;
         let rows = stmt.query_map([limit], |r| {
             let payload: String = r.get(7)?;
-            let payload: serde_json::Value = serde_json::from_str(&payload)
-                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e)))?;
+            let payload: serde_json::Value = serde_json::from_str(&payload).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    7,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
             Ok(serde_json::json!({
                 "id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,
                 "source":r.get::<_,String>(2)?,"source_key":r.get::<_,String>(3)?,
@@ -226,7 +286,13 @@ impl EventStore {
         db.query_row("SELECT COUNT(*) FROM stellar_assets", [], |r| r.get(0))
     }
 
-    pub fn upsert_candles(&self, candles: &[Candle], resolution_ms: i64, watermark_end_ms: i64, retrieved_at_ms: i64) -> rusqlite::Result<usize> {
+    pub fn upsert_candles(
+        &self,
+        candles: &[Candle],
+        resolution_ms: i64,
+        watermark_end_ms: i64,
+        retrieved_at_ms: i64,
+    ) -> rusqlite::Result<usize> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let mut changed = 0;
@@ -269,42 +335,88 @@ impl EventStore {
     pub fn latest_candles(&self, resolution_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {
         let db = self.connect()?;
         let mut stmt = db.prepare("SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM (SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 ORDER BY bucket_start_ms DESC LIMIT ?2) ORDER BY bucket_start_ms ASC")?;
-        let rows = stmt.query_map(params![resolution_ms,limit], |r| Ok(Candle {
-            pair: "XLM/USDC", resolution_ms, bucket_start_ms:r.get(0)?,
-            open:r.get(1)?, high:r.get(2)?, low:r.get(3)?, close:r.get(4)?,
-            base_volume_xlm:r.get(5)?, quote_volume_usdc:r.get(6)?, trade_count:r.get(7)?,
-            source: "stellar_horizon_trade_aggregations",
-        }))?;
+        let rows = stmt.query_map(params![resolution_ms, limit], |r| {
+            Ok(Candle {
+                pair: "XLM/USDC",
+                resolution_ms,
+                bucket_start_ms: r.get(0)?,
+                open: r.get(1)?,
+                high: r.get(2)?,
+                low: r.get(3)?,
+                close: r.get(4)?,
+                base_volume_xlm: r.get(5)?,
+                quote_volume_usdc: r.get(6)?,
+                trade_count: r.get(7)?,
+                source: "stellar_horizon_trade_aggregations",
+            })
+        })?;
         rows.collect()
     }
 
-    pub fn evidence_bundle_is_fresh(&self, ids: &[i64], now_ms: i64, max_age_ms: i64) -> rusqlite::Result<bool> {
-        if ids.is_empty() || max_age_ms <= 0 { return Ok(false); }
+    pub fn evidence_bundle_is_fresh(
+        &self,
+        ids: &[i64],
+        now_ms: i64,
+        max_age_ms: i64,
+    ) -> rusqlite::Result<bool> {
+        if ids.is_empty() || max_age_ms <= 0 {
+            return Ok(false);
+        }
         let db = self.connect()?;
         let mut has_portfolio = false;
         let mut has_market = false;
         for id in ids {
-            let row: Option<(String, i64, String)> = db.query_row(
-                "SELECT kind,ingested_at_ms,payload_json FROM evidence WHERE id=?1", [id],
-                |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
-            ).optional()?;
-            let Some((kind, ingested_at_ms, payload_json)) = row else { return Ok(false); };
+            let row: Option<(String, i64, String)> = db
+                .query_row(
+                    "SELECT kind,ingested_at_ms,payload_json FROM evidence WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((kind, ingested_at_ms, payload_json)) = row else {
+                return Ok(false);
+            };
             let age = now_ms.saturating_sub(ingested_at_ms);
-            if age < 0 || age > max_age_ms { return Ok(false); }
+            if age < 0 || age > max_age_ms {
+                return Ok(false);
+            }
             if kind == "portfolio.observation" {
-                let payload: serde_json::Value = serde_json::from_str(&payload_json)
-                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e)))?;
-                if payload.get("portfolio_complete_for_live_risk").and_then(|v| v.as_bool()) != Some(true) {
+                let payload: serde_json::Value =
+                    serde_json::from_str(&payload_json).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            2,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                if payload
+                    .get("portfolio_complete_for_live_risk")
+                    .and_then(|v| v.as_bool())
+                    != Some(true)
+                {
                     return Ok(false);
                 }
                 has_portfolio = true;
             }
-            if matches!(kind.as_str(), "market.analysis" | "market.features" | "market.snapshot") { has_market = true; }
+            if matches!(
+                kind.as_str(),
+                "market.analysis" | "market.features" | "market.snapshot"
+            ) {
+                has_market = true;
+            }
         }
         Ok(has_portfolio && has_market)
     }
 
-    pub fn record_evidence_once(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<bool> {
+    pub fn record_evidence_once(
+        &self,
+        kind: &str,
+        source: &str,
+        source_key: &str,
+        event_time_ms: Option<i64>,
+        ingested_at_ms: i64,
+        payload: &serde_json::Value,
+    ) -> rusqlite::Result<bool> {
         let encoded = serde_json::to_string(payload)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let mut db = self.connect()?;
@@ -321,7 +433,15 @@ impl EventStore {
         Ok(inserted)
     }
 
-    pub fn record_evidence(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<()> {
+    pub fn record_evidence(
+        &self,
+        kind: &str,
+        source: &str,
+        source_key: &str,
+        event_time_ms: Option<i64>,
+        ingested_at_ms: i64,
+        payload: &serde_json::Value,
+    ) -> rusqlite::Result<()> {
         let encoded = serde_json::to_string(payload)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let db = self.connect()?;
@@ -336,15 +456,30 @@ impl EventStore {
         Ok(())
     }
 
-    pub fn recent_candles(&self, resolution_ms: i64, start_ms: i64, end_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {
+    pub fn recent_candles(
+        &self,
+        resolution_ms: i64,
+        start_ms: i64,
+        end_ms: i64,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<Candle>> {
         let db = self.connect()?;
         let mut stmt = db.prepare("SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 AND bucket_start_ms>=?2 AND bucket_start_ms<?3 ORDER BY bucket_start_ms ASC LIMIT ?4")?;
-        let rows = stmt.query_map(params![resolution_ms,start_ms,end_ms,limit], |r| Ok(Candle {
-            pair: "XLM/USDC", resolution_ms, bucket_start_ms:r.get(0)?,
-            open:r.get(1)?, high:r.get(2)?, low:r.get(3)?, close:r.get(4)?,
-            base_volume_xlm:r.get(5)?, quote_volume_usdc:r.get(6)?, trade_count:r.get(7)?,
-            source: "stellar_horizon_trade_aggregations",
-        }))?;
+        let rows = stmt.query_map(params![resolution_ms, start_ms, end_ms, limit], |r| {
+            Ok(Candle {
+                pair: "XLM/USDC",
+                resolution_ms,
+                bucket_start_ms: r.get(0)?,
+                open: r.get(1)?,
+                high: r.get(2)?,
+                low: r.get(3)?,
+                close: r.get(4)?,
+                base_volume_xlm: r.get(5)?,
+                quote_volume_usdc: r.get(6)?,
+                trade_count: r.get(7)?,
+                source: "stellar_horizon_trade_aggregations",
+            })
+        })?;
         rows.collect()
     }
 
@@ -353,10 +488,16 @@ impl EventStore {
         let mut stmt = db.prepare(
             "SELECT id,event_type,summary,source,outcome,created_at FROM events ORDER BY id DESC LIMIT ?1"
         )?;
-        let rows = stmt.query_map([limit], |r| Ok(Event {
-            id: r.get(0)?, event_type: r.get(1)?, summary: r.get(2)?,
-            source: r.get(3)?, outcome: r.get(4)?, created_at: r.get(5)?
-        }))?;
+        let rows = stmt.query_map([limit], |r| {
+            Ok(Event {
+                id: r.get(0)?,
+                event_type: r.get(1)?,
+                summary: r.get(2)?,
+                source: r.get(3)?,
+                outcome: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        })?;
         rows.collect()
     }
 }
@@ -370,13 +511,30 @@ mod tests {
         let store = EventStore::new(dir.path().join("candles.db"));
         store.initialize().unwrap();
         let candle = Candle {
-            pair: "XLM/USDC", resolution_ms: 60_000, bucket_start_ms: 120_000,
-            open: 1.0, high: 1.1, low: 0.9, close: 1.05,
-            base_volume_xlm: 100.0, quote_volume_usdc: 105.0,
-            trade_count: 4, source: "stellar_horizon_trade_aggregations",
+            pair: "XLM/USDC",
+            resolution_ms: 60_000,
+            bucket_start_ms: 120_000,
+            open: 1.0,
+            high: 1.1,
+            low: 0.9,
+            close: 1.05,
+            base_volume_xlm: 100.0,
+            quote_volume_usdc: 105.0,
+            trade_count: 4,
+            source: "stellar_horizon_trade_aggregations",
         };
-        assert_eq!(store.upsert_candles(std::slice::from_ref(&candle), 60_000, 180_000, 200_000).unwrap(), 1);
-        assert_eq!(store.upsert_candles(&[candle], 60_000, 150_000, 210_000).unwrap(), 1);
+        assert_eq!(
+            store
+                .upsert_candles(std::slice::from_ref(&candle), 60_000, 180_000, 200_000)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store
+                .upsert_candles(&[candle], 60_000, 150_000, 210_000)
+                .unwrap(),
+            1
+        );
         assert_eq!(store.candle_watermark(60_000).unwrap(), Some(180_000));
         let rows = store.recent_candles(60_000, 0, 300_000, 10).unwrap();
         assert_eq!(rows.len(), 1);
@@ -392,7 +550,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = EventStore::new(dir.path().join("empty.db"));
         store.initialize().unwrap();
-        assert_eq!(store.upsert_candles(&[], 300_000, 900_000, 1_000_000).unwrap(), 0);
+        assert_eq!(
+            store
+                .upsert_candles(&[], 300_000, 900_000, 1_000_000)
+                .unwrap(),
+            0
+        );
         assert_eq!(store.candle_watermark(300_000).unwrap(), Some(900_000));
     }
 
@@ -401,7 +564,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = EventStore::new(dir.path().join("test.db"));
         store.initialize().unwrap();
-        let created = store.append("test.event", "hello", "test", "success").unwrap();
+        let created = store
+            .append("test.event", "hello", "test", "success")
+            .unwrap();
         let events = store.recent(10).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, created.id);
@@ -415,18 +580,65 @@ mod tests {
         let now = 1_800_000_000_000_i64;
         let portfolio = serde_json::json!({"portfolio_complete_for_live_risk":false});
         let market = serde_json::json!({"pair":"XLM/USDC"});
-        store.record_evidence("portfolio.observation","test","portfolio",Some(now),now,&portfolio).unwrap();
-        store.record_evidence("market.analysis","test","market",Some(now),now,&market).unwrap();
+        store
+            .record_evidence(
+                "portfolio.observation",
+                "test",
+                "portfolio",
+                Some(now),
+                now,
+                &portfolio,
+            )
+            .unwrap();
+        store
+            .record_evidence("market.analysis", "test", "market", Some(now), now, &market)
+            .unwrap();
         let rows = store.recent_evidence(10).unwrap();
-        let portfolio_id = rows.iter().find(|r| r["kind"] == "portfolio.observation").unwrap()["id"].as_i64().unwrap();
-        let market_id = rows.iter().find(|r| r["kind"] == "market.analysis").unwrap()["id"].as_i64().unwrap();
-        assert!(!store.evidence_bundle_is_fresh(&[portfolio_id,market_id],now,120_000).unwrap());
+        let portfolio_id = rows
+            .iter()
+            .find(|r| r["kind"] == "portfolio.observation")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let market_id = rows
+            .iter()
+            .find(|r| r["kind"] == "market.analysis")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        assert!(
+            !store
+                .evidence_bundle_is_fresh(&[portfolio_id, market_id], now, 120_000)
+                .unwrap()
+        );
         let complete = serde_json::json!({"portfolio_complete_for_live_risk":true});
-        store.record_evidence("portfolio.observation","test","portfolio-complete",Some(now),now,&complete).unwrap();
+        store
+            .record_evidence(
+                "portfolio.observation",
+                "test",
+                "portfolio-complete",
+                Some(now),
+                now,
+                &complete,
+            )
+            .unwrap();
         let rows = store.recent_evidence(10).unwrap();
-        let portfolio_id = rows.iter().find(|r| r["kind"] == "portfolio.observation").unwrap()["id"].as_i64().unwrap();
-        let market_id = rows.iter().find(|r| r["kind"] == "market.analysis").unwrap()["id"].as_i64().unwrap();
-        assert!(store.evidence_bundle_is_fresh(&[portfolio_id,market_id],now,120_000).unwrap());
+        let portfolio_id = rows
+            .iter()
+            .find(|r| r["kind"] == "portfolio.observation")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let market_id = rows
+            .iter()
+            .find(|r| r["kind"] == "market.analysis")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        assert!(
+            store
+                .evidence_bundle_is_fresh(&[portfolio_id, market_id], now, 120_000)
+                .unwrap()
+        );
     }
-
 }

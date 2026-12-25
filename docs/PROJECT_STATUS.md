@@ -25,7 +25,8 @@
 - GET /v1/capabilities — bearer-token protected.
 - GET /v1/market/xlm-usdc — bearer-token protected; reads Stellar Mainnet native XLM / Circle USDC order book and persists an audit event.
 - GET /v1/market/xlm-usdc/candles — bearer-token protected; fetches bounded Horizon trade aggregations for 1m/5m/15m/1h/1d/1w and persists normalized records with per-resolution watermarks.
-- GET /v1/stellar/assets/scan — bearer-token protected; ingests one bounded page of Stellar asset metadata per request and resumes from a durable cursor.\n- GET /v1/evidence — bearer-token protected; returns recent source-linked observations with event time, ingestion time, schema version, and normalized payload.
+- GET /v1/stellar/assets/scan — bearer-token protected; ingests one bounded page of Stellar asset metadata per request and resumes from a durable cursor.
+- GET /v1/evidence — bearer-token protected; returns recent source-linked observations with event time, ingestion time, schema version, and normalized payload.\n- GET /v1/market/xlm-usdc/features — bearer-token protected; derives and persists deterministic returns, realized volatility, drawdown, intrabar range, volume, trade-count, and freshness features from stored candles.
 - POST /v1/events — bearer-token protected, append-only event record.
 - GET /v1/events — bearer-token protected, bounded recent event records.
 
@@ -51,7 +52,7 @@ Set `VESPER_API_TOKEN` directly in the runtime secret manager. When absent, priv
 ## Safety and capability status
 
 - Health, identity metadata, and internal SQLite event log are implemented.
-- A live order-book snapshot adapter, bounded historical trade-aggregation adapter, and resumable Stellar asset catalogue scanner are implemented in source. Candle retrieval persists normalized OHLCV-like records and per-resolution checkpoints; asset metadata is upserted with a durable paging cursor. Both feeds atomically write versioned source-linked evidence records. Trade-level network-wide ingestion, liquidity-pool analytics, cross-venue prices, and research/evidence synthesis are not yet implemented.
+- A live order-book snapshot adapter, bounded historical trade-aggregation adapter, and resumable Stellar asset catalogue scanner are implemented in source. Candle retrieval persists normalized OHLCV-like records and per-resolution checkpoints; asset metadata is upserted with a durable paging cursor. Both feeds atomically write versioned source-linked evidence records. A deterministic feature engine reads the latest bounded candle window and persists derived feature snapshots with provenance. Trade-level network-wide ingestion, liquidity-pool analytics, cross-venue prices, and research/evidence synthesis are not yet implemented.
 - Wallet observation, wallet signing, trade execution, autonomous scheduling, and external side-effecting actions remain unavailable or locked.
 - No wallet key, seed phrase, signing secret, or API token is stored in GitHub.
 - Authenticated event persistence against production has not been independently exercised using the secret token.
@@ -65,7 +66,7 @@ The bounded historical OHLCV-like candle pipeline is implemented in source but a
 1. Add route-level integration tests and reproducible dependency locking.
 2. Verify candle pagination, late-update overlap, and watermark recovery under CI.
 3. Build a normalized Stellar evidence store and incremental public-network scanner.
-4. Build market feature extraction, evidence-backed analysis, and risk/portfolio controls.
+4. Build evidence-backed scenario analysis, feature calibration, and risk/portfolio controls.
 5. Implement paper trading and forward evaluation before any live execution.
 6. Implement isolated wallet observation and transaction signing behind independent policy gates.
 7. Add an explicit operator-controlled activation checklist; the wallet secret must be the final credential step, not the only safety control.

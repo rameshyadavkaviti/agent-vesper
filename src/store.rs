@@ -278,6 +278,25 @@ impl EventStore {
         rows.collect()
     }
 
+    pub fn evidence_bundle_is_fresh(&self, ids: &[i64], now_ms: i64, max_age_ms: i64) -> rusqlite::Result<bool> {
+        if ids.is_empty() || max_age_ms <= 0 { return Ok(false); }
+        let db = self.connect()?;
+        let mut has_portfolio = false;
+        let mut has_market = false;
+        for id in ids {
+            let row: Option<(String, i64)> = db.query_row(
+                "SELECT kind,ingested_at_ms FROM evidence WHERE id=?1", [id],
+                |r| Ok((r.get(0)?,r.get(1)?)),
+            ).optional()?;
+            let Some((kind, ingested_at_ms)) = row else { return Ok(false); };
+            let age = now_ms.saturating_sub(ingested_at_ms);
+            if age < 0 || age > max_age_ms { return Ok(false); }
+            if kind == "portfolio.observation" { has_portfolio = true; }
+            if matches!(kind.as_str(), "market.analysis" | "market.features" | "market.snapshot") { has_market = true; }
+        }
+        Ok(has_portfolio && has_market)
+    }
+
     pub fn evidence_ids_exist(&self, ids: &[i64]) -> rusqlite::Result<bool> {
         let db = self.connect()?;
         for id in ids {

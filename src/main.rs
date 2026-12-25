@@ -3,6 +3,7 @@ mod risk;
 mod store;
 mod strategy;
 mod tx_policy;
+mod signer;
 
 use axum::{
     Json, Router,
@@ -18,6 +19,7 @@ use std::{env, sync::Arc, time::Instant};
 use store::EventStore;
 use subtle::ConstantTimeEq;
 use tx_policy::{TransactionIntent, validate_intent};
+use signer::SignerClient;
 
 #[derive(Clone)]
 struct AppState {
@@ -26,6 +28,7 @@ struct AppState {
     store: EventStore,
     market: MarketClient,
     kill_switch_active: bool,
+    signer: SignerClient,
     started: Instant,
 }
 
@@ -257,6 +260,43 @@ struct FeatureQuery {
 struct BacktestQuery {
     resolution: Option<String>,
     lookback: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SignRequest { intent: TransactionIntent, transaction_xdr: String }
+
+async fn signer_status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    match s.signer.status().await {
+        Ok(status) => Ok(Json(json!({"available":true,"signer":status,"submission":"disabled"}))),
+        Err(_) => Ok(Json(json!({"available":false,"signing":"unavailable","submission":"disabled"}))),
+    }
+}
+
+async fn sign_transaction(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Json(request): Json<SignRequest>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    if s.kill_switch_active { return Err(StatusCode::LOCKED); }
+    let expected_source = env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let market = s.market.xlm_usdc().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let validation = validate_intent(&request.intent, &expected_source, mid, now, &RiskPolicy::default());
+    if !validation.valid_for_signer_review { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let store = s.store.clone();
+    let evidence_ids = request.intent.evidence_ids.clone();
+    let complete = tokio::task::spawn_blocking(move || store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if !complete { return Err(StatusCode::LOCKED); }
+    let intent = serde_json::to_value(&request.intent).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let signed = s.signer.sign(&intent, &request.transaction_xdr).await.map_err(|error| {
+        tracing::warn!(%error, "isolated signer rejected or unavailable"); StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    if signed.get("ok").and_then(Value::as_bool) != Some(true) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    Ok(Json(json!({"signed":signed,"submitted":false,"execution_authority":"signing only; submission disabled"})))
 }
 
 async fn validate_transaction_intent(
@@ -1119,6 +1159,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
     let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
+    let signer = SignerClient::new(std::path::PathBuf::from(env::var("VESPER_SIGNER_SOCKET").unwrap_or_else(|_| "/run/vesper-signer/signer.sock".into())));
     let token = env::var("VESPER_API_TOKEN")
         .ok()
         .map(|v| v.trim().to_owned())

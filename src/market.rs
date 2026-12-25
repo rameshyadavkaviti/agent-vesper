@@ -220,10 +220,10 @@ impl CandleResolution {
     pub fn parse(value: &str) -> Option<Self> {
         let day = 86_400_000_i64;
         match value {
-            "1m" => Some(Self { name: "1m", millis: 60_000, max_window_ms: 7 * day }),
-            "5m" => Some(Self { name: "5m", millis: 300_000, max_window_ms: 30 * day }),
-            "15m" => Some(Self { name: "15m", millis: 900_000, max_window_ms: 90 * day }),
-            "1h" => Some(Self { name: "1h", millis: 3_600_000, max_window_ms: 365 * day }),
+            "1m" => Some(Self { name: "1m", millis: 60_000, max_window_ms: day }),
+            "5m" => Some(Self { name: "5m", millis: 300_000, max_window_ms: 6 * day }),
+            "15m" => Some(Self { name: "15m", millis: 900_000, max_window_ms: 20 * day }),
+            "1h" => Some(Self { name: "1h", millis: 3_600_000, max_window_ms: 80 * day }),
             "1d" => Some(Self { name: "1d", millis: day, max_window_ms: 365 * day }),
             "1w" => Some(Self { name: "1w", millis: 7 * day, max_window_ms: 365 * day }),
             _ => None,

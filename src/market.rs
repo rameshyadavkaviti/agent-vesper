@@ -240,6 +240,11 @@ impl MarketClient {
         if start_ms < 0 || end_ms <= start_ms || end_ms - start_ms > resolution.max_window_ms {
             return Err("Invalid or excessive candle time range".into());
         }
+        let query_start = start_ms.div_euclid(resolution.millis) * resolution.millis;
+        let query_end = end_ms.div_euclid(resolution.millis) * resolution.millis;
+        if query_end <= query_start {
+            return Err("Candle range contains no completed aggregation interval".into());
+        }
         let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
             .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
         let mut url = base.join("trade_aggregations")
@@ -250,8 +255,8 @@ impl MarketClient {
             .append_pair("counter_asset_code", "USDC")
             .append_pair("counter_asset_issuer", USDC_ISSUER)
             .append_pair("resolution", &resolution.millis.to_string())
-            .append_pair("start_time", &start_ms.to_string())
-            .append_pair("end_time", &end_ms.to_string())
+            .append_pair("start_time", &query_start.to_string())
+            .append_pair("end_time", &query_end.to_string())
             .append_pair("order", "asc")
             .append_pair("limit", "200");
         let mut candles = Vec::new();
@@ -273,7 +278,7 @@ impl MarketClient {
                 let close = parse(&row.close, "close")?;
                 let base_volume = parse(&row.base_volume, "base_volume")?;
                 let quote_volume = parse(&row.counter_volume, "counter_volume")?;
-                if row.timestamp < start_ms || row.timestamp >= end_ms
+                if row.timestamp < query_start || row.timestamp >= query_end || row.timestamp % resolution.millis != 0
                     || row.trade_count < 1 || base_volume <= 0.0 || quote_volume < 0.0
                     || low <= 0.0 || high < low || open < low || open > high
                     || close < low || close > high {

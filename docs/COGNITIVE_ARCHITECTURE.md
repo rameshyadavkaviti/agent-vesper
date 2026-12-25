@@ -313,4 +313,4 @@ Use only these implementation labels:
 - **VERIFIED:** tests and evidence demonstrate the acceptance criteria.
 - **OPERATIONAL:** deployed and observed working under documented conditions.
 
-This document is a design baseline. Rust-first is an approved technology direction, not a claim that Rust components have already been implemented. It does not change current runtime capabilities or authorize financial actions.
+This document is the design baseline. The Rust runtime foundation is implemented and operational; the higher-level cognitive, market, Stellar, risk, and adaptive capabilities remain planned until separately implemented and verified. This architecture does not authorize financial actions.

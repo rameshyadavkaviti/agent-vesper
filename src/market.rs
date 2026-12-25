@@ -253,7 +253,7 @@ impl MarketClient {
             .append_pair("order", "asc")
             .append_pair("limit", "200");
         let mut candles = Vec::new();
-        for _ in 0..10 {
+        for page_index in 0..10 {
             let response = self.http.get(url.clone()).send().await
                 .map_err(|e| format!("Horizon aggregation request: {e}"))?
                 .error_for_status().map_err(|e| format!("Horizon aggregation HTTP status: {e}"))?;
@@ -288,6 +288,7 @@ impl MarketClient {
                 }
             }
             if page._links.next.href.is_empty() { break; }
+            if page_index == 9 { return Err("Aggregation query exceeded the 10-page safety cap".into()); }
             let next = reqwest::Url::parse(&page._links.next.href)
                 .map_err(|e| format!("Invalid Horizon next link: {e}"))?;
             if next.host_str() != base.host_str() || next.scheme() != base.scheme() {

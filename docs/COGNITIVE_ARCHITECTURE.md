@@ -16,7 +16,7 @@
 - Prefer safe Rust. Any unsafe code requires a narrowly scoped justification, review, and tests.
 - Benchmark real workloads before introducing low-level optimization or parallelism.
 - Python is optional and non-authoritative for isolated research, notebooks, or ML workflows where its ecosystem provides a material advantage. It must communicate through versioned contracts and must not become a hidden production dependency of the core.
-- Do not rewrite the existing FastAPI runtime in place immediately. Keep it as the current deployed baseline until a Rust replacement reaches feature parity, passes tests, and is verified in a separate deployment or safe rollout. Preserve rollback.
+- Python/FastAPI is not part of the target production architecture. Rust is the sole production implementation; no Python runtime fallback or parallel production stack is maintained.
 
 Candidate Rust components (final crate boundaries should follow measured cohesion, not premature fragmentation):
 - `vesper-core`: orchestration, task lifecycle, policy and coordination.
@@ -280,7 +280,7 @@ Expected invariant: VESPER does not convert unavailable data into a confident si
 
 ## 10. Implementation sequence
 
-0. **Rust foundation:** establish a Cargo workspace, CI checks (format, lint, tests), typed domain contracts, error conventions, tracing, configuration validation, and a minimal Rust health/API service. Keep the existing Python runtime unchanged during this stage.
+0. **Rust foundation:** establish the stable Rust runtime, CI checks (format, lint, tests), typed API contracts, error conventions, structured tracing, configuration validation, and a minimal Rust health/API service. Remove the obsolete Python/FastAPI runtime and its dependencies from the repository.
 
 1. **Architecture contracts:** add typed schemas, validation tests, and versioning.
 2. **Evidence and decision store:** extend persistence with provenance, decisions, forecasts, and outcomes; define migration/backup behavior.
@@ -301,7 +301,7 @@ Each step must be independently testable and deployable. Avoid premature multi-a
 - **ADR-004:** Keep intelligence, technical capability, and authority separate; financial execution remains locked.
 - **ADR-005:** Adaptation must be measured, versioned, validated, and reversible; no silent self-modification.
 - **ADR-006:** Prefer the smallest architecture that passes the behavioral and evaluation requirements.
-- **ADR-007 (APPROVED):** Rust-first. Production runtime and performance-sensitive capabilities are implemented in Rust; Python is optional for bounded research/ML tasks. Existing deployed FastAPI behavior is retained until a Rust replacement is verified and safely rolled out.
+- **ADR-007 (APPROVED):** Rust-first. Production runtime and performance-sensitive capabilities are implemented in Rust; Python is optional for bounded research/ML tasks. Rust is the only supported production runtime; Python/FastAPI has been removed from the production codebase.
 
 ## 12. Status discipline
 

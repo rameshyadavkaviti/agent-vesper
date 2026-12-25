@@ -1,0 +1,168 @@
+mod store;
+
+use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}, Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{env, sync::Arc, time::Instant};
+use subtle::ConstantTimeEq;
+use store::EventStore;
+
+#[derive(Clone)]
+struct AppState {
+    token: Option<String>,
+    service: String,
+    store: EventStore,
+    started: Instant,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewEvent {
+    event_type: String,
+    summary: String,
+    #[serde(default = "default_source")] source: String,
+    #[serde(default = "default_outcome")] outcome: String,
+}
+fn default_source() -> String { "runtime".into() }
+fn default_outcome() -> String { "observed".into() }
+
+#[derive(Deserialize)]
+struct EventQuery { #[serde(default = "default_limit")] limit: u32 }
+fn default_limit() -> u32 { 50 }
+
+#[derive(Serialize)]
+struct Health { status: &'static str, service: String }
+
+fn authorize(headers: &HeaderMap, expected: Option<&str>) -> Result<(), StatusCode> {
+    let Some(expected) = expected else { return Err(StatusCode::SERVICE_UNAVAILABLE) };
+    let Some(value) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+    let Some(supplied) = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")) else {
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+    if supplied.is_empty() || supplied.len() != expected.len()
+        || !bool::from(supplied.as_bytes().ct_eq(expected.as_bytes())) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(())
+}
+
+fn valid_event(event: &NewEvent) -> bool {
+    (2..=80).contains(&event.event_type.len())
+        && event.event_type.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+        && !event.summary.trim().is_empty() && event.summary.len() <= 500
+        && !event.source.trim().is_empty() && event.source.len() <= 80
+        && matches!(event.outcome.as_str(), "observed" | "success" | "failure" | "warning" | "unknown")
+}
+
+async fn root() -> Json<Value> {
+    Json(json!({"service":"VESPER","runtime":"online","health":"/health"}))
+}
+async fn health(State(s): State<Arc<AppState>>) -> Json<Health> {
+    Json(Health { status: "ok", service: s.service.clone() })
+}
+async fn identity(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    Ok(Json(json!({
+        "name":"VESPER", "role":"Autonomous intelligence and operations runtime",
+        "version":env!("CARGO_PKG_VERSION"),
+        "operating_principle":"SURVIVE. BUILD. DISCOVER. EXECUTE. VERIFY. LEARN. COMPOUND."
+    })))
+}
+async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    Ok(Json(json!({
+        "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log"],
+        "capabilities_disabled":["research","market_data","stellar_read","wallet_read","skill_ingestion","scheduler"],
+        "financial_execution":"locked","wallet_connected":false
+    })))
+}
+async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    Ok(Json(json!({
+        "principle":"Capability does not imply authority. External actions require separate policy and approval.",
+        "items":[
+            {"id":"health","name":"Service health","enabled":true,"stage":"operational","authority":"none"},
+            {"id":"identity","name":"VESPER identity","enabled":true,"stage":"operational","authority":"none"},
+            {"id":"audit_log","name":"Append-only operational event log","enabled":true,"stage":"operational","authority":"internal-write"},
+            {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
+            {"id":"market_data","name":"Market data ingestion","enabled":false,"stage":"planned","authority":"read-only"},
+            {"id":"stellar_read","name":"Stellar public-network data","enabled":false,"stage":"planned","authority":"read-only"},
+            {"id":"wallet_read","name":"Wallet/account observation","enabled":false,"stage":"planned","authority":"read-only"},
+            {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
+            {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
+            {"id":"skill_ingestion","name":"GitHub skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-write-after-validation"},
+            {"id":"scheduler","name":"Scheduled autonomous workflows","enabled":false,"stage":"planned","authority":"bounded-by-policy"},
+            {"id":"external_actions","name":"External side-effecting actions","enabled":false,"stage":"locked","authority":"explicit-approval-required"}
+        ]
+    })))
+}
+async fn create_event(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Json(e): Json<NewEvent>
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    if !valid_event(&e) { return Err(StatusCode::UNPROCESSABLE_ENTITY) }
+    let store = s.store.clone();
+    let event = tokio::task::spawn_blocking(move || store.append(&e.event_type, &e.summary, &e.source, &e.outcome))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "event persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok((StatusCode::CREATED, Json(json!({"event":event}))))
+}
+async fn events(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EventQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    if !(1..=100).contains(&q.limit) { return Err(StatusCode::BAD_REQUEST) }
+    let store = s.store.clone();
+    let rows = tokio::task::spawn_blocking(move || store.recent(q.limit))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "event query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({"events":rows,"limit":q.limit})))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_target(false).init();
+    let port = env::var("PORT").unwrap_or_else(|_| "8080".into()).parse::<u16>()?;
+    let data_dir = env::var("VESPER_DATA_DIR").unwrap_or_else(|_| "/data".into());
+    std::fs::create_dir_all(&data_dir)?;
+    let store = EventStore::new(std::path::PathBuf::from(data_dir).join("vesper.sqlite3"));
+    store.initialize()?;
+    let token = env::var("VESPER_API_TOKEN").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let state = Arc::new(AppState {
+        token, service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
+        store, started: Instant::now(),
+    });
+    let app = Router::new()
+        .route("/", get(root)).route("/health", get(health))
+        .route("/v1/identity", get(identity)).route("/v1/status", get(status))
+        .route("/v1/capabilities", get(capabilities))
+        .route("/v1/events", post(create_event).get(events))
+        .with_state(state);
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
+    tracing::info!(port, "VESPER Rust runtime listening");
+    axum::serve(listener, app).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn missing_token_fails_closed() {
+        assert_eq!(authorize(&HeaderMap::new(), None), Err(StatusCode::SERVICE_UNAVAILABLE));
+    }
+    #[test] fn bearer_token_is_checked() {
+        let mut h = HeaderMap::new();
+        h.insert(header::AUTHORIZATION, "Bearer secret".parse().unwrap());
+        assert_eq!(authorize(&h, Some("secret")), Ok(()));
+        assert_eq!(authorize(&h, Some("other")), Err(StatusCode::UNAUTHORIZED));
+    }
+    #[test] fn invalid_event_outcome_is_rejected() {
+        let e = NewEvent { event_type:"trade".into(), summary:"x".into(), source:"test".into(), outcome:"maybe".into() };
+        assert!(!valid_event(&e));
+    }
+}

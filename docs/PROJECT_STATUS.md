@@ -3,70 +3,40 @@
 **Last assessed:** 2026-12-25 (UTC)  
 **Repository:** rameshyadavkaviti/agent-vesper  
 **Default branch:** main  
-**Status:** Initial runtime body deployed; authenticated control API awaits owner configuration.
+**Status:** Rust runtime foundation committed; CI and deployment verification pending.
 
-## Verified repository facts
-
-- The repository is public and the default branch is main.
-- The repository contains the mission, North-Star vision, roadmap, operating model, and this status record.
-- A minimal FastAPI runtime exists under app/, with a fail-closed bearer-token guard, an explicit capability registry, and a SQLite operational event store.
-- Runtime tests are defined in tests/test_api.py; a GitHub Actions workflow is present at .github/workflows/runtime-tests.yml.
-- Runtime dependencies are defined in requirements.txt; local test dependencies are in requirements-dev.txt.
-
-## Railway body — verified
-
-- **Project:** agent-vesper
-- **Environment:** production
-- **Service:** agent-vesper
-- **Region:** iad
-- **Latest verified deployment:** ff2d92f3-e43d-4462-8940-cf44a8f922e0
-- **Deployed commit:** 9019eceabec9ad9c921f2e23a798d8fed960e669
-- **Service state:** Online, 1/1 replicas running, no active warnings or critical notifications.
-- **Health:** Railway runtime logs record GET /health returning HTTP 200.
-- **Public domain:** https://agent-vesper-production.up.railway.app
-- **Persistent storage:** Railway volume vesper-runtime-data, 500 MB, mounted at /data.
-- **Deploy triggers:** restricted to app/**, requirements.txt, and Procfile so documentation and test-only commits do not cause unnecessary runtime deployments.
+## Verified repository state
+- Stable Rust is the production implementation language (ADR-007).
+- A Rust HTTP runtime based on Tokio and Axum is present.
+- Private API routes use fail-closed bearer-token authentication.
+- SQLite operational event persistence is retained; database work runs in blocking tasks outside async request workers.
+- Python, FastAPI, Uvicorn, and their runtime/test dependencies have been removed from the repository.
+- GitHub Actions checks formatting, Clippy warnings, and workspace tests.
+- Dockerfile builds a release binary and runs it as a non-root user.
 
 ## Runtime API
-
-- GET / — minimal public service identity.
+- GET / — public service identity.
 - GET /health — public health endpoint.
 - GET /v1/identity — bearer-token protected.
 - GET /v1/status — bearer-token protected.
 - GET /v1/capabilities — bearer-token protected.
 - POST /v1/events — bearer-token protected, append-only event record.
-- GET /v1/events — bearer-token protected, recent event records.
+- GET /v1/events — bearer-token protected, bounded recent event records.
 
-The VESPER_API_TOKEN variable has **not** been configured. Until the owner adds it directly in Railway, private /v1/* routes deliberately return HTTP 503. The default database path is /data/vesper.sqlite3; the Railway volume is already attached.
+Set `VESPER_API_TOKEN` directly in Railway. When absent, private routes return HTTP 503. Never place the token in GitHub or chat.
 
 ## Safety and capability status
-
-- Health, identity metadata, and the internal event log are implemented.
-- Research, market data, Stellar reads, wallet observation, skill ingestion, and scheduling are declared but disabled.
+- Health, identity metadata, and internal SQLite event log are implemented in source; CI/runtime verification is pending.
+- Research, market data, Stellar reads, wallet observation, skill ingestion, and scheduling remain disabled.
 - Wallet signing, trade execution, and external side-effecting actions remain locked.
 - No wallet is connected; no seed phrase, private key, signing secret, or API token is stored in GitHub.
 - Declaring a capability does not grant authority. Financial or irreversible actions require separate transaction-specific approval.
 
+## Deployment
+Railway project and production service exist. The last deployment inspection found the previous Python-era successful deployment and skipped documentation-only deployments. Rust Docker build and health-check must pass before this runtime can be labelled operational. Verify that the existing persistent volume remains mounted at /data.
+
 ## Verification gaps
-
-- Railway deployment and its /health probe are verified from platform deployment state and runtime logs.
-- GitHub Actions workflow run 4 (commit cb70ab70ef2b5bb591edc5de8f4211e290a3a447) completed successfully: 4 tests passed, with one upstream Starlette/AnyIO deprecation warning. The workflow uses python -m pytest and stable action release tags.
-- Authenticated API behavior and persistence across a redeployment still require owner configuration of VESPER_API_TOKEN and an end-to-end check.
-- The Railway-generated domain is provisioned; external reachability was not independently verified in this assessment.
-
-## Not implemented or not verified
-
-No cognitive model, LLM provider connection, persistent semantic memory, skill acquisition/validation engine, market data pipeline, Stellar scanner, wallet adapter, portfolio/risk engine, trading engine, scheduler, continuous monitoring, or live financial execution has been implemented or verified by this baseline.
-
-Do not infer a target feature exists because it appears in the vision or capability registry.
-
-## Next engineering priorities
-
-1. Owner adds VESPER_API_TOKEN directly in Railway; never send it through chat or commit it.
-2. Verify authenticated status/capability endpoints and event persistence.
-3. Establish the cognitive runtime/provider interface and durable knowledge model.
-4. Build the GitHub skill discovery, sandboxing, validation, and registry pipeline.
-5. Add read-only market and Stellar data adapters with source timestamps and data-quality checks.
-6. Build risk controls and simulation/paper/shadow workflows before any live financial execution.
-
-Update this file whenever a material assessment changes. Link claims to code, tests, workflow runs, deployments, or other verifiable evidence.
+- Rust compilation, formatting, Clippy, and tests are delegated to GitHub Actions; results must be inspected after this commit.
+- Railway Docker build and live /health response are not yet verified.
+- Authenticated API behavior and persistence across redeployment require a configured token and end-to-end checks.
+- No cognitive model, LLM provider, semantic memory, market data pipeline, Stellar scanner, wallet adapter, portfolio/risk engine, trading engine, or autonomous scheduler is claimed as implemented.

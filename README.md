@@ -19,7 +19,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.
 - Deterministic market features: multi-period return, realized volatility, maximum drawdown, intrabar range, volumes, trade count, and data freshness.
 - A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.
-- A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting.
+- A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting. Every result includes a gate that blocks live review until sample size, drawdown, out-of-sample, and signer criteria are met.
 - A fail-closed hypothetical risk evaluator covering notional, exposure, daily loss, drawdown, spread, slippage, data freshness, and kill-switch state. It has no transaction authority.
 - Public-key-only Stellar account observation using `STELLAR_ACCOUNT_PUBLIC_KEY`; account balances and liabilities are source-linked in the evidence store. No signing secret is read.
 - Structured logs and explicit capability/authority reporting.

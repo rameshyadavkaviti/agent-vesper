@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{env, sync::Arc, time::Instant};
 use subtle::ConstantTimeEq;
-use market::{CandleResolution, MarketClient, MarketFeatures};
+use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use store::EventStore;
 use risk::{RiskInput, RiskPolicy};
 
@@ -80,7 +80,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","risk_policy","wallet_read"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation"],
         "capabilities_disabled":["research","wallet_signing","trade_execution","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
@@ -99,11 +99,15 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_analysis","name":"Multi-timeframe descriptive analysis","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"paper_backtesting","name":"Deterministic historical paper backtesting","enabled":true,"stage":"implemented","authority":"simulation-only"},
+            {"id":"walk_forward_validation","name":"Chronological out-of-sample strategy validation","enabled":true,"stage":"implemented","authority":"simulation-only"},
             {"id":"risk_policy","name":"Hypothetical order risk checks","enabled":true,"stage":"implemented","authority":"simulation-only"},
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_operations","name":"Incremental global Stellar operations scanner","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_liquidity_pools","name":"Paginated Stellar liquidity pool scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_read","name":"Stellar account observation by public key","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"portfolio_observation","name":"XLM/USDC valued wallet subset and concentration","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"skill_ingestion","name":"GitHub skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-write-after-validation"},
@@ -170,6 +174,72 @@ struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
 #[derive(Deserialize)]
 struct BacktestQuery { resolution: Option<String>, lookback: Option<u32> }
 
+async fn portfolio_observe(
+    State(s): State<Arc<AppState>>, h: HeaderMap
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let account_id = env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let account = s.market.account_snapshot(&account_id).await.map_err(|error| {
+        tracing::warn!(%error, "Portfolio account observation failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let market = s.market.xlm_usdc().await.map_err(|error| {
+        tracing::warn!(%error, "Portfolio market price retrieval failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let mut xlm_balance = 0.0_f64;
+    let mut xlm_selling_liabilities = 0.0_f64;
+    let mut usdc_balance = 0.0_f64;
+    let mut usdc_selling_liabilities = 0.0_f64;
+    let mut unpriced_assets = Vec::new();
+    for balance in &account.balances {
+        let amount = balance.balance.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let selling = balance.selling_liabilities.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if balance.asset_type == "native" {
+            xlm_balance += amount;
+            xlm_selling_liabilities += selling;
+        } else if balance.asset_code.as_deref() == Some("USDC") && balance.asset_issuer.as_deref() == Some(USDC_ISSUER) {
+            usdc_balance += amount;
+            usdc_selling_liabilities += selling;
+        } else if amount > 0.0 {
+            unpriced_assets.push(json!({"asset_type":balance.asset_type,"asset_code":balance.asset_code,"asset_issuer":balance.asset_issuer,"balance":balance.balance}));
+        }
+    }
+    let xlm_value = xlm_balance * mid;
+    let usdc_value = usdc_balance;
+    let valued_total = xlm_value + usdc_value;
+    if !xlm_value.is_finite() || !valued_total.is_finite() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let valuation_coverage = if unpriced_assets.is_empty() { "complete_for_returned_account_balances_only" } else { "partial" };
+    let xlm_weight_pct = if valued_total > 0.0 { xlm_value / valued_total * 100.0 } else { 0.0 };
+    let mut warnings = Vec::new();
+    if !unpriced_assets.is_empty() { warnings.push("Portfolio valuation is partial because non-XLM/USDC assets are not priced."); }
+    if xlm_weight_pct >= 80.0 { warnings.push("XLM concentration is at least 80 percent of the valued subset."); }
+    warnings.push("XLM unencumbered balance estimate does not subtract the required native reserve; do not treat it as spendable balance.");
+    warnings.push("Valuation excludes claimable balances, liquidity-pool positions, Soroban positions, and off-chain holdings.");
+    let retrieved_at = account.retrieved_at_unix_ms as i64;
+    let portfolio = json!({
+        "schema_version":"1.0","account_id":account.account_id,"network":"stellar-mainnet",
+        "valuation_pair":"XLM/USDC","mid_price_usdc_per_xlm":mid,
+        "xlm_balance":xlm_balance,"xlm_selling_liabilities":xlm_selling_liabilities,
+        "xlm_unencumbered_before_reserve":(xlm_balance-xlm_selling_liabilities).max(0.0),
+        "xlm_value_usdc":xlm_value,"usdc_balance":usdc_balance,
+        "usdc_selling_liabilities":usdc_selling_liabilities,
+        "usdc_unencumbered":(usdc_balance-usdc_selling_liabilities).max(0.0),
+        "valued_subset_total_usdc":valued_total,"xlm_weight_pct_of_valued_subset":xlm_weight_pct,
+        "unpriced_assets":unpriced_assets,"valuation_coverage":valuation_coverage,
+        "market_ledger":market.latest_ledger,"account_ledger":account.last_modified_ledger,
+        "retrieved_at_unix_ms":retrieved_at,"warnings":warnings,"authority":"read_only_no_signing"
+    });
+    let source_key = format!("{}:{}", account_id, retrieved_at);
+    let store = s.store.clone();
+    let saved = portfolio.clone();
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "portfolio.observation", "vesper_portfolio_observer", &source_key,
+        Some(retrieved_at), retrieved_at, &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "portfolio evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(portfolio))
+}
+
 async fn wallet_observe(
     State(s): State<Arc<AppState>>, h: HeaderMap
 ) -> Result<Json<Value>, StatusCode> {
@@ -212,6 +282,35 @@ async fn risk_evaluate(
         "input_provenance":"caller_supplied_hypothetical_values",
         "warning":"This endpoint is not a transaction authorization or live pre-trade approval."
     })))
+}
+
+async fn walk_forward_backtest(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<BacktestQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let resolution = CandleResolution::parse(q.resolution.as_deref().unwrap_or("1h"))
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let lookback = q.lookback.unwrap_or(500);
+    if !(30..=2000).contains(&lookback) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "walk-forward candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let report = strategy::walk_forward_validate(&candles, 3, 10_000.0, 0.10, 10.0, 5.0)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let gate = risk::assess_walk_forward(&report);
+    let source_key = format!("XLM/USDC:{}:{}:{}", resolution.millis, report.folds.first().map(|f| f.evaluation_start_ms).unwrap_or(0), report.folds.last().map(|f| f.evaluation_end_ms).unwrap_or(0));
+    let payload = json!({"report":report,"risk_gate":gate,"execution_authority":"none","mode":"walk_forward_simulation_only"});
+    let as_of = candles.last().map(|c| c.bucket_start_ms);
+    let store = s.store.clone();
+    let saved = payload.clone();
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "strategy.walk_forward", "vesper_walk_forward_engine", &source_key, as_of,
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64,
+        &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "walk-forward evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(payload))
 }
 
 async fn paper_backtest(
@@ -353,6 +452,75 @@ async fn evidence(
     Ok(Json(json!({"evidence":rows,"returned":returned,"total":count,"limit":q.limit})))
 }
 
+async fn scan_stellar_liquidity_pools(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let limit = q.limit.unwrap_or(200);
+    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let cursor = tokio::task::spawn_blocking(move || store.liquidity_pool_scan_cursor())
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "liquidity pool cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let page = s.market.liquidity_pool_page(cursor.as_deref(), limit).await.map_err(|error| {
+        tracing::warn!(%error, "Stellar liquidity pool page retrieval failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let store = s.store.clone();
+    let pools = page.pools.clone();
+    let next_cursor = page.next_cursor.clone();
+    let persisted = tokio::task::spawn_blocking(move || store.persist_liquidity_pool_page(&pools, next_cursor.as_deref(), page.has_more, scanned_at))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "liquidity pool evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({
+        "stream":"stellar_liquidity_pools","received":page.pools.len(),"upserted":persisted,
+        "has_more":page.has_more,"next_cursor":page.next_cursor,
+        "next_action":"Call again to continue; after the last page, a later call starts a fresh catalogue pass.",
+        "authority":"read_only"
+    })))
+}
+
+async fn scan_stellar_operations(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let limit = q.limit.unwrap_or(200);
+    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let cursor = tokio::task::spawn_blocking(move || store.operation_scan_cursor())
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "operations cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    if cursor.is_none() {
+        let latest = s.market.operations_page(None, "desc", 1).await.map_err(|error| {
+            tracing::warn!(%error, "initial Stellar operations cursor retrieval failed"); StatusCode::BAD_GATEWAY
+        })?;
+        let initial_cursor = latest.next_cursor.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let store = s.store.clone();
+        let saved_cursor = initial_cursor.clone();
+        tokio::task::spawn_blocking(move || store.set_scan_cursor("operations", &saved_cursor, scanned_at))
+            .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|error| { tracing::error!(%error, "initial operations cursor persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+        return Ok(Json(json!({"stream":"stellar_operations","initialized":true,"received":0,"cursor":initial_cursor,"next_action":"Call again to ingest newly closed-ledger operations.","authority":"read_only"})));
+    }
+    let page = s.market.operations_page(cursor.as_deref(), "asc", limit).await.map_err(|error| {
+        tracing::warn!(%error, "Stellar operations page retrieval failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let store = s.store.clone();
+    let records = page.records.clone();
+    let next_cursor = page.next_cursor.clone();
+    let persisted = tokio::task::spawn_blocking(move || store.persist_operation_page(&records, next_cursor.as_deref(), scanned_at))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "Stellar operations persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({
+        "stream":"stellar_operations","initialized":false,"received":page.records.len(),
+        "upserted":persisted,"has_more":page.has_more,"cursor":page.next_cursor.or(cursor),
+        "next_action":"Call again to continue from the durable cursor.","authority":"read_only"
+    })))
+}
+
 async fn scan_stellar_assets(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -475,11 +643,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
+        .route("/v1/stellar/operations/scan", get(scan_stellar_operations))
+        .route("/v1/stellar/liquidity-pools/scan", get(scan_stellar_liquidity_pools))
         .route("/v1/evidence", get(evidence))
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))
         .route("/v1/strategies/paper-backtest", get(paper_backtest))
+        .route("/v1/strategies/walk-forward", get(walk_forward_backtest))
         .route("/v1/wallet/observe", get(wallet_observe))
+        .route("/v1/portfolio/observe", get(portfolio_observe))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))

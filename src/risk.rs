@@ -103,6 +103,24 @@ pub fn assess_paper_strategy(report: &crate::strategy::BacktestReport) -> Strate
     StrategyGate { eligible_for_live_review: blockers.is_empty(), live_execution_enabled: false, blockers }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct WalkForwardGate {
+    pub eligible_for_live_review: bool,
+    pub live_execution_enabled: bool,
+    pub blockers: Vec<&'static str>,
+}
+
+pub fn assess_walk_forward(report: &crate::strategy::WalkForwardReport) -> WalkForwardGate {
+    let mut blockers = Vec::new();
+    if report.folds.len() < 3 { blockers.push("insufficient_walk_forward_folds"); }
+    if report.total_closed_trades < 30 { blockers.push("insufficient_out_of_sample_trade_sample"); }
+    if report.average_fold_return_pct <= 0.0 { blockers.push("non_positive_average_fold_return"); }
+    if report.worst_fold_drawdown_pct > RiskPolicy::default().max_drawdown_pct { blockers.push("out_of_sample_drawdown_threshold_exceeded"); }
+    if !report.all_folds_closed { blockers.push("one_or_more_folds_end_with_open_position"); }
+    blockers.push("independent_signer_and_live_portfolio_risk_controls_not_implemented");
+    WalkForwardGate { eligible_for_live_review: blockers.is_empty(), live_execution_enabled: false, blockers }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +164,15 @@ mod tests {
         input.daily_loss_pct = -1.0;
         assert!(RiskPolicy::default().evaluate(&input).is_err());
     }
+    #[test]
+    fn walk_forward_never_unlocks_live_execution_without_signer_review() {
+        let rows = (0..100).map(|i| { let close = 1.0 + i as f64 * 0.01; crate::market::Candle { pair: "XLM/USDC", resolution_ms: 60_000, bucket_start_ms: i * 60_000, open: close, high: close * 1.01, low: close * 0.99, close, base_volume_xlm: 10.0, quote_volume_usdc: close * 10.0, trade_count: 2, source: "test" } }).collect::<Vec<_>>();
+        let report = crate::strategy::walk_forward_validate(&rows, 3, 10_000.0, 0.1, 10.0, 5.0).unwrap();
+        let gate = assess_walk_forward(&report);
+        assert!(!gate.eligible_for_live_review);
+        assert!(!gate.live_execution_enabled);
+        assert!(gate.blockers.contains(&"independent_signer_and_live_portfolio_risk_controls_not_implemented"));
+    }
 }
+
 

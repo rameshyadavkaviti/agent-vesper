@@ -16,12 +16,16 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.
 - Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.
 - A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.
+- A global Stellar operations scanner that initializes at the current Horizon tip, then ingests new operations incrementally with durable cursor checkpoints; it does not backfill the entire chain by default.
+- A paginated liquidity-pool catalogue scanner that stores pool reserves, shares, fee tiers, trustline counts, and ledger metadata as source-linked evidence.
+- Bounded retention: up to 20k candle rows per resolution, 100k candle evidence rows, 50k global operations, 20k daily asset snapshots, 20k ledger-versioned pool snapshots, and 5k rows per derived evidence kind.
 - A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.
 - Deterministic market features: multi-period return, realized volatility, maximum drawdown, intrabar range, volumes, trade count, and data freshness.
 - A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.
-- A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting. Every result includes a gate that blocks live review until sample size, drawdown, out-of-sample, and signer criteria are met.
+- A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting. Every result includes a gate that blocks live review until sample size, drawdown, out-of-sample, and signer criteria are met. A separate three-fold chronological walk-forward endpoint evaluates contiguous out-of-sample windows.
 - A fail-closed hypothetical risk evaluator covering notional, exposure, daily loss, drawdown, spread, slippage, data freshness, and kill-switch state. It has no transaction authority.
 - Public-key-only Stellar account observation using `STELLAR_ACCOUNT_PUBLIC_KEY`; account balances and liabilities are source-linked in the evidence store. No signing secret is read.
+- A partial-aware XLM/USDC portfolio valuation and concentration snapshot; non-XLM/USDC assets are reported as unpriced rather than assigned invented values.
 - Structured logs and explicit capability/authority reporting.
 - No wallet keys, seed phrases, signing, trading, or external financial side effects.
 
@@ -35,13 +39,17 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/market/xlm-usdc` | Bearer token |
 | GET | `/v1/market/xlm-usdc/candles?resolution=1h` | Bearer token |
 | GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |
+| GET | `/v1/stellar/operations/scan?limit=200` | Bearer token |
+| GET | `/v1/stellar/liquidity-pools/scan?limit=200` | Bearer token |
 | GET | `/v1/evidence?limit=100` | Bearer token |
 | GET | `/v1/market/xlm-usdc/features?resolution=1h&lookback=24` | Bearer token |
 | GET | `/v1/market/xlm-usdc/analysis` | Bearer token |
 | GET | `/v1/strategies/paper-backtest?resolution=1h&lookback=500` | Bearer token |
+| GET | `/v1/strategies/walk-forward?resolution=1h&lookback=500` | Bearer token |
 | GET | `/v1/risk/policy` | Bearer token |
 | POST | `/v1/risk/evaluate` | Bearer token |
 | GET | `/v1/wallet/observe` | Bearer token |
+| GET | `/v1/portfolio/observe` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 

@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use crate::market::{Candle, StellarAsset};
+use crate::market::{Candle, StellarAsset, StellarOperation, StellarLiquidityPool};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
@@ -93,6 +93,76 @@ impl EventStore {
     }
 
 
+    pub fn liquidity_pool_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='liquidity_pools'", [], |r| r.get::<_, String>(0)).optional()
+    }
+
+    pub fn operation_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='operations'", [], |r| r.get::<_, String>(0)).optional()
+    }
+
+    pub fn set_scan_cursor(&self, stream: &str, cursor: &str, scanned_at_ms: i64) -> rusqlite::Result<()> {
+        let db = self.connect()?;
+        db.execute(
+            "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES(?1,?2,?3) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+            params![stream,cursor,scanned_at_ms],
+        )?;
+        Ok(())
+    }
+
+    pub fn persist_liquidity_pool_page(&self, pools: &[StellarLiquidityPool], next_cursor: Option<&str>, has_more: bool, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for pool in pools {
+            let payload = serde_json::to_string(pool)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            changed += tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.liquidity_pool','stellar_horizon_liquidity_pools',?1,?2,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}",pool.pool_id,pool.last_modified_ledger.unwrap_or(0)),scanned_at_ms,payload],
+            )?;
+        }
+        tx.execute("DELETE FROM evidence WHERE kind='stellar.liquidity_pool' AND id NOT IN (SELECT id FROM evidence WHERE kind='stellar.liquidity_pool' ORDER BY id DESC LIMIT 20000)", [])?;
+        if has_more {
+            let cursor = next_cursor.ok_or(rusqlite::Error::InvalidQuery)?;
+            tx.execute(
+                "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('liquidity_pools',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+                params![cursor,scanned_at_ms],
+            )?;
+        } else {
+            tx.execute("DELETE FROM stellar_scan_state WHERE stream='liquidity_pools'", [])?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    pub fn persist_operation_page(&self, records: &[StellarOperation], next_cursor: Option<&str>, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for record in records {
+            let payload = serde_json::to_value(record)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let encoded = serde_json::to_string(&payload)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            changed += tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.operation','stellar_horizon_operations',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![record.paging_token,scanned_at_ms,encoded],
+            )?;
+        }
+        tx.execute("DELETE FROM evidence WHERE kind='stellar.operation' AND id NOT IN (SELECT id FROM evidence WHERE kind='stellar.operation' ORDER BY id DESC LIMIT 50000)", [])?;
+        if let Some(cursor) = next_cursor {
+            tx.execute(
+                "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('operations',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+                params![cursor,scanned_at_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     pub fn asset_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
         let db = self.connect()?;
         db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='assets'", [], |r| r.get::<_, String>(0)).optional()
@@ -110,10 +180,11 @@ impl EventStore {
             let payload = serde_json::to_string(asset)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             tx.execute(
-                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.asset','stellar_horizon_assets',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
-                params![format!("{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer),scanned_at_ms,payload],
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.asset','stellar_horizon_assets',?1,?2,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer,scanned_at_ms.div_euclid(86_400_000)),scanned_at_ms,payload],
             )?;
         }
+        tx.execute("DELETE FROM evidence WHERE kind='stellar.asset' AND id NOT IN (SELECT id FROM evidence WHERE kind='stellar.asset' ORDER BY id DESC LIMIT 20000)", [])?;
         if has_more {
             let cursor = next_cursor.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.execute(
@@ -172,6 +243,14 @@ impl EventStore {
             )?;
         }
         tx.execute(
+            "DELETE FROM market_candles WHERE rowid IN (SELECT rowid FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 ORDER BY bucket_start_ms DESC LIMIT -1 OFFSET 20000)",
+            [resolution_ms],
+        )?;
+        tx.execute(
+            "DELETE FROM evidence WHERE kind='market.candle' AND id NOT IN (SELECT id FROM evidence WHERE kind='market.candle' ORDER BY id DESC LIMIT 100000)",
+            [],
+        )?;
+        tx.execute(
             "INSERT INTO market_watermarks(pair,resolution_ms,watermark_end_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET watermark_end_ms=MAX(watermark_end_ms,excluded.watermark_end_ms),updated_at_ms=excluded.updated_at_ms",
             params![resolution_ms,watermark_end_ms,retrieved_at_ms],
         )?;
@@ -206,6 +285,10 @@ impl EventStore {
         db.execute(
             "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES(?1,?2,?3,?4,?5,'1.0',?6,NULL) ON CONFLICT(source,source_key) DO UPDATE SET kind=excluded.kind,event_time_ms=excluded.event_time_ms,ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
             params![kind,source,source_key,event_time_ms,ingested_at_ms,encoded],
+        )?;
+        db.execute(
+            "DELETE FROM evidence WHERE kind=?1 AND id NOT IN (SELECT id FROM evidence WHERE kind=?1 ORDER BY id DESC LIMIT 5000)",
+            [kind],
         )?;
         Ok(())
     }

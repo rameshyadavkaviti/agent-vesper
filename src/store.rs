@@ -98,7 +98,7 @@ impl EventStore {
         db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='assets'", [], |r| r.get::<_, String>(0)).optional()
     }
 
-    pub fn persist_asset_page(&self, assets: &[StellarAsset], next_cursor: Option<&str>, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+    pub fn persist_asset_page(&self, assets: &[StellarAsset], next_cursor: Option<&str>, has_more: bool, scanned_at_ms: i64) -> rusqlite::Result<usize> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let mut changed = 0;
@@ -114,11 +114,14 @@ impl EventStore {
                 params![format!("{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer),scanned_at_ms,payload],
             )?;
         }
-        if let Some(cursor) = next_cursor {
+        if has_more {
+            let cursor = next_cursor.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.execute(
                 "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('assets',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
                 params![cursor,scanned_at_ms],
             )?;
+        } else {
+            tx.execute("DELETE FROM stellar_scan_state WHERE stream='assets'", [])?;
         }
         tx.commit()?;
         Ok(changed)

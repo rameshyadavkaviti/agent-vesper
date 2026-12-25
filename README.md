@@ -60,6 +60,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 ## Configuration
 - `PORT` (default 8080)
 - `VESPER_API_TOKEN` (required for private API routes)
+- `VESPER_KILL_SWITCH` (default `true`; only the literal value `false` disables the server-side kill switch)
 - `VESPER_DATA_DIR` (default `/data`)
 - `STELLAR_NETWORK` (default `mainnet`; this runtime currently rejects other networks)
 - `STELLAR_HORIZON_URL` (default `https://horizon.stellar.org`; preferred)

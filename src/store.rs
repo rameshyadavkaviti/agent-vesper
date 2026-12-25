@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection};
-use serde::Serialize;\nuse crate::market::Candle;
+use serde::Serialize;
+use crate::market::Candle;
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
@@ -36,7 +37,19 @@ impl EventStore {
                 outcome TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             );
-            CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);\n            CREATE TABLE IF NOT EXISTS market_candles (\n                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, bucket_start_ms INTEGER NOT NULL,\n                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,\n                base_volume_xlm REAL NOT NULL, quote_volume_usdc REAL NOT NULL, trade_count INTEGER NOT NULL,\n                source TEXT NOT NULL, retrieved_at_ms INTEGER NOT NULL,\n                PRIMARY KEY(pair,resolution_ms,bucket_start_ms)\n            );\n            CREATE INDEX IF NOT EXISTS idx_market_candles_time ON market_candles(pair,resolution_ms,bucket_start_ms DESC);\n            CREATE TABLE IF NOT EXISTS market_watermarks (\n                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, last_bucket_start_ms INTEGER NOT NULL,\n                updated_at_ms INTEGER NOT NULL, PRIMARY KEY(pair,resolution_ms)\n            );"
+            CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);
+            CREATE TABLE IF NOT EXISTS market_candles (
+                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, bucket_start_ms INTEGER NOT NULL,
+                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                base_volume_xlm REAL NOT NULL, quote_volume_usdc REAL NOT NULL, trade_count INTEGER NOT NULL,
+                source TEXT NOT NULL, retrieved_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(pair,resolution_ms,bucket_start_ms)
+            );
+            CREATE INDEX IF NOT EXISTS idx_market_candles_time ON market_candles(pair,resolution_ms,bucket_start_ms DESC);
+            CREATE TABLE IF NOT EXISTS market_watermarks (
+                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, last_bucket_start_ms INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL, PRIMARY KEY(pair,resolution_ms)
+            );"
         )
     }
 
@@ -92,7 +105,8 @@ impl EventStore {
         }))?;
         rows.collect()
     }
-\n    pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Event>> {
+
+    pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Event>> {
         let db = self.connect()?;
         let mut stmt = db.prepare(
             "SELECT id,event_type,summary,source,outcome,created_at FROM events ORDER BY id DESC LIMIT ?1"

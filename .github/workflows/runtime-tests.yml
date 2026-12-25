@@ -20,10 +20,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Apply rustfmt
         run: cargo fmt --all
+      - name: Ensure dependency lockfile
+        run: if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
       - name: Lint
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
+      - name: Commit generated Cargo.lock
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          if ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add Cargo.lock
+            git commit -m 'build: lock Rust dependencies'
+            git push origin "HEAD:${GITHUB_HEAD_REF}"
+          fi
       - name: Export generated Cargo.lock
         uses: actions/upload-artifact@v4
         with:

@@ -38,7 +38,8 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/evidence?limit=100` | Bearer token |
 | GET | `/v1/market/xlm-usdc/features?resolution=1h&lookback=24` | Bearer token |
 | GET | `/v1/market/xlm-usdc/analysis` | Bearer token |
-| GET | `/v1/strategies/paper-backtest?resolution=1h&lookback=500` | Bearer token |\n| GET | `/v1/strategies/walk-forward?resolution=1h&lookback=500` | Bearer token |
+| GET | `/v1/strategies/paper-backtest?resolution=1h&lookback=500` | Bearer token |
+| GET | `/v1/strategies/walk-forward?resolution=1h&lookback=500` | Bearer token |
 | GET | `/v1/risk/policy` | Bearer token |
 | POST | `/v1/risk/evaluate` | Bearer token |
 | GET | `/v1/wallet/observe` | Bearer token |

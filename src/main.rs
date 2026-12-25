@@ -193,7 +193,7 @@ async fn scan_stellar_assets(
     let store = s.store.clone();
     let assets = page.assets.clone();
     let next_cursor = page.next_cursor.clone();
-    let persisted = tokio::task::spawn_blocking(move || store.persist_asset_page(&assets, next_cursor.as_deref(), scanned_at))
+    let persisted = tokio::task::spawn_blocking(move || store.persist_asset_page(&assets, next_cursor.as_deref(), page.has_more, scanned_at))
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(|error| { tracing::error!(%error, "Stellar asset page persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
     let store = s.store.clone();

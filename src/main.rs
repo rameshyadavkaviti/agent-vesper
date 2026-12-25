@@ -42,6 +42,10 @@ fn default_limit() -> u32 { 50 }
 #[derive(Serialize)]
 struct Health { status: &'static str, service: String }
 
+fn parse_kill_switch(value: Option<&str>) -> bool {
+    !matches!(value, Some(v) if v.eq_ignore_ascii_case("false"))
+}
+
 fn authorize(headers: &HeaderMap, expected: Option<&str>) -> Result<(), StatusCode> {
     let Some(expected) = expected else { return Err(StatusCode::SERVICE_UNAVAILABLE) };
     let Some(value) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
@@ -679,9 +683,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|_| env::var("VESPER_HORIZON_URL"))
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
-    let kill_switch_active = env::var("VESPER_KILL_SWITCH")
-        .map(|value| !value.eq_ignore_ascii_case("false"))
-        .unwrap_or(true);
+    let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
     let token = env::var("VESPER_API_TOKEN").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     let state = Arc::new(AppState {
         token, service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
@@ -729,5 +731,13 @@ mod tests {
     #[test] fn invalid_event_outcome_is_rejected() {
         let e = NewEvent { event_type:"trade".into(), summary:"x".into(), source:"test".into(), outcome:"maybe".into() };
         assert!(!valid_event(&e));
+    }
+    #[test]
+    fn global_kill_switch_defaults_to_active_and_requires_explicit_false() {
+        assert!(parse_kill_switch(None));
+        assert!(parse_kill_switch(Some("true")));
+        assert!(parse_kill_switch(Some("0")));
+        assert!(!parse_kill_switch(Some("false")));
+        assert!(!parse_kill_switch(Some("FALSE")));
     }
 }

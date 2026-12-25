@@ -55,4 +55,4 @@ cargo run
 ```
 
 ## Safety and status
-Research, market-data ingestion, Stellar public-data adapters, evidence synthesis, risk analysis, and adaptive evaluation remain planned until implemented and verified. Wallet signing, trading, transfers, and irreversible actions remain locked behind separate transaction-specific authorization. Rust is selected for type safety and predictable resource control; it does not replace evidence, testing, or sound decision-making.
+Historical XLM/USDC candle retrieval and the read-only order-book adapter are implemented in source but await fresh CI and production verification. Network-wide Stellar ingestion, evidence synthesis, risk analysis, and adaptive evaluation remain planned. Wallet signing, trading, transfers, and irreversible actions remain locked behind separate transaction-specific authorization. Rust is selected for type safety and predictable resource control; it does not replace evidence, testing, or sound decision-making.

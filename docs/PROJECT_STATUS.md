@@ -85,3 +85,8 @@ The bounded historical OHLCV-like candle pipeline is implemented in source but a
 ## Global kill switch
 
 The server-side global kill switch is active by default. Only the exact case-insensitive value `false` in `VESPER_KILL_SWITCH` disables it. Caller-supplied risk input cannot override the server-side state. Transaction intent validation fails closed while the switch is active.
+
+
+## Reproducible builds
+
+CI generates Cargo.lock on first run, commits it to the PR branch, and runs Clippy/tests with --locked. The Docker release build also uses --locked.

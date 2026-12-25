@@ -13,6 +13,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - Async HTTP service with strict request validation.
 - Bearer-token authentication for private routes; missing token fails closed.
 - SQLite event persistence on the persistent data volume; DB work runs off async request workers.
+- Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.
 - Structured logs and explicit capability/authority reporting.
 - No wallet keys, seed phrases, signing, trading, or external financial side effects.
 
@@ -23,6 +24,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/identity` | Bearer token |
 | GET | `/v1/status` | Bearer token |
 | GET | `/v1/capabilities` | Bearer token |
+| GET | `/v1/market/xlm-usdc` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 
@@ -32,6 +34,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 - `PORT` (default 8080)
 - `VESPER_API_TOKEN` (required for private API routes)
 - `VESPER_DATA_DIR` (default `/data`)
+- `VESPER_HORIZON_URL` (default `https://horizon.stellar.org`)
 - `VESPER_SERVICE_NAME` (default `VESPER`)
 - `RUST_LOG` (default `info`)
 

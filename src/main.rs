@@ -1,3 +1,4 @@
+mod market;
 mod store;
 
 use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}, Json, Router};
@@ -5,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{env, sync::Arc, time::Instant};
 use subtle::ConstantTimeEq;
+use market::MarketClient;
 use store::EventStore;
 
 #[derive(Clone)]
@@ -12,6 +14,7 @@ struct AppState {
     token: Option<String>,
     service: String,
     store: EventStore,
+    market: MarketClient,
     started: Instant,
 }
 
@@ -74,8 +77,8 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log"],
-        "capabilities_disabled":["research","market_data","stellar_read","wallet_read","skill_ingestion","scheduler"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook"],
+        "capabilities_disabled":["research","wallet_read","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
 }
@@ -88,8 +91,8 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"identity","name":"VESPER identity","enabled":true,"stage":"operational","authority":"none"},
             {"id":"audit_log","name":"Append-only operational event log","enabled":true,"stage":"operational","authority":"internal-write"},
             {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
-            {"id":"market_data","name":"Market data ingestion","enabled":false,"stage":"planned","authority":"read-only"},
-            {"id":"stellar_read","name":"Stellar public-network data","enabled":false,"stage":"planned","authority":"read-only"},
+            {"id":"market_data","name":"XLM/USDC Stellar order-book snapshot","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_read","name":"Stellar Horizon public order-book read","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_read","name":"Wallet/account observation","enabled":false,"stage":"planned","authority":"read-only"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
@@ -110,6 +113,29 @@ async fn create_event(
         .map_err(|error| { tracing::error!(%error, "event persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
     Ok((StatusCode::CREATED, Json(json!({"event":event}))))
 }
+async fn market_xlm_usdc(
+    State(s): State<Arc<AppState>>, h: HeaderMap
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let snapshot = s.market.xlm_usdc().await.map_err(|error| {
+        tracing::warn!(%error, "Stellar XLM/USDC order-book retrieval failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let summary = format!(
+        "XLM/USDC snapshot: mid={:?}, spread_bps={:?}, bids={}, asks={}",
+        snapshot.mid_price, snapshot.spread_bps, snapshot.bid_levels, snapshot.ask_levels
+    );
+    let store = s.store.clone();
+    tokio::task::spawn_blocking(move || store.append(
+        "market.snapshot", &summary, "stellar_horizon_order_book", "observed"
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| {
+          tracing::error!(%error, "market snapshot audit persistence failed");
+          StatusCode::SERVICE_UNAVAILABLE
+      })?;
+    Ok(Json(serde_json::to_value(snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?))
+}
+
 async fn events(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EventQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -132,15 +158,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&data_dir)?;
     let store = EventStore::new(std::path::PathBuf::from(data_dir).join("vesper.sqlite3"));
     store.initialize()?;
+    let horizon_url = env::var("VESPER_HORIZON_URL").unwrap_or_else(|_| "https://horizon.stellar.org".into());
+    let market = MarketClient::new(horizon_url)?;
     let token = env::var("VESPER_API_TOKEN").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     let state = Arc::new(AppState {
         token, service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
-        store, started: Instant::now(),
+        store, market, started: Instant::now(),
     });
     let app = Router::new()
         .route("/", get(root)).route("/health", get(health))
         .route("/v1/identity", get(identity)).route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
+        .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

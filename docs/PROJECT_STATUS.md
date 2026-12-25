@@ -3,7 +3,7 @@
 **Last assessed:** 2026-12-25 (UTC)  
 **Repository:** rameshyadavkaviti/agent-vesper  
 **Default branch:** main  
-**Status:** Rust runtime operational on Railway; broader intelligence capabilities remain planned.
+**Status:** Rust runtime operational on Railway; first read-only Stellar Mainnet XLM/USDC order-book slice implemented, deployment verification pending.
 
 ## Verified repository state
 
@@ -22,6 +22,7 @@
 - GET /v1/identity — bearer-token protected.
 - GET /v1/status — bearer-token protected.
 - GET /v1/capabilities — bearer-token protected.
+- GET /v1/market/xlm-usdc — bearer-token protected; reads the Stellar Mainnet native XLM / Circle USDC order book and persists an audit event.
 - POST /v1/events — bearer-token protected, append-only event record.
 - GET /v1/events — bearer-token protected, bounded recent event records.
 
@@ -43,6 +44,15 @@ Set `VESPER_API_TOKEN` directly in Railway. When absent, private routes return H
 
 The first Rust deployment exposed a permissions mismatch on the existing mounted volume. The container entrypoint now repairs /data ownership at startup and then runs the service as the unprivileged VESPER user. The subsequent production deployment passed its health check.
 
+## First market-data slice
+
+- Uses the public Stellar Horizon order-book endpoint; no API key or wallet credential is required.
+- Circle USDC is pinned by its Stellar issuer address, not ticker alone.
+- Returns best bid/ask, midpoint, spread in basis points, returned-level depth, retrieval time, and Horizon ledger header when present.
+- Request timeout is bounded at 8 seconds; non-success responses and malformed data fail closed.
+- Only the returned top 20 levels are summarized; this is not consolidated cross-venue pricing or a trading signal.
+- No transaction submission, signing, or wallet access is introduced.
+
 ## Safety and capability status
 
 - Health, identity metadata, and internal SQLite event log are implemented.
@@ -60,5 +70,5 @@ No cognitive model, LLM provider, semantic memory, market data pipeline, Stellar
 1. Add integration tests for all HTTP routes, including authorization and malformed payloads.
 2. Add a committed Cargo.lock and enforce reproducible dependency resolution.
 3. Verify authenticated event write/read persistence against the production service without exposing the token.
-4. Implement the first read-only Stellar/market evidence slice.
+4. Verify the deployed XLM/USDC endpoint against live Mainnet data and add authenticated HTTP integration tests.
 5. Keep signing and trade execution locked until independently tested authority and risk controls exist.

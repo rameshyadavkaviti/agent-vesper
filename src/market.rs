@@ -337,6 +337,12 @@ pub struct StellarAsset {
     #[serde(default)]
     pub num_liquidity_pools: i64,
     #[serde(default)]
+    pub claimable_balances_amount: Option<String>,
+    #[serde(default)]
+    pub contracts_amount: Option<String>,
+    #[serde(default)]
+    pub liquidity_pools_amount: Option<String>,
+    #[serde(default)]
     pub accounts: serde_json::Value,
     #[serde(default)]
     pub balances: serde_json::Value,

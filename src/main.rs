@@ -1,6 +1,7 @@
 mod market;
 mod store;
 mod strategy;
+mod risk;
 
 use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use std::{env, sync::Arc, time::Instant};
 use subtle::ConstantTimeEq;
 use market::{CandleResolution, MarketClient, MarketFeatures};
 use store::EventStore;
+use risk::{RiskInput, RiskPolicy};
 
 #[derive(Clone)]
 struct AppState {
@@ -78,7 +80,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","risk_policy"],
         "capabilities_disabled":["research","wallet_read","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
@@ -97,6 +99,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_analysis","name":"Multi-timeframe descriptive analysis","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"paper_backtesting","name":"Deterministic historical paper backtesting","enabled":true,"stage":"implemented","authority":"simulation-only"},
+            {"id":"risk_policy","name":"Hypothetical order risk checks","enabled":true,"stage":"implemented","authority":"simulation-only"},
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -166,6 +169,27 @@ struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
 
 #[derive(Deserialize)]
 struct BacktestQuery { resolution: Option<String>, lookback: Option<u32> }
+
+async fn risk_policy(
+    State(s): State<Arc<AppState>>, h: HeaderMap
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let policy = RiskPolicy::default();
+    let value = serde_json::to_value(policy).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({"policy":value,"status":"provisional_engineering_defaults","live_execution":"disabled"})))
+}
+
+async fn risk_evaluate(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Json(input): Json<RiskInput>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let decision = RiskPolicy::default().evaluate(&input).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    Ok(Json(json!({
+        "decision":decision,
+        "input_provenance":"caller_supplied_hypothetical_values",
+        "warning":"This endpoint is not a transaction authorization or live pre-trade approval."
+    })))
+}
 
 async fn paper_backtest(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<BacktestQuery>
@@ -428,6 +452,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))
         .route("/v1/strategies/paper-backtest", get(paper_backtest))
+        .route("/v1/risk/policy", get(risk_policy))
+        .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

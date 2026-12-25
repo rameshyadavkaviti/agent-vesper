@@ -298,3 +298,18 @@ impl MarketClient {
         Ok(candles)
     }
 }
+
+#[cfg(test)]
+mod candle_tests {
+    use super::*;
+    #[test]
+    fn supports_only_bounded_horizon_resolutions() {
+        assert_eq!(CandleResolution::parse("1m").unwrap().millis, 60_000);
+        assert_eq!(CandleResolution::parse("5m").unwrap().millis, 300_000);
+        assert_eq!(CandleResolution::parse("15m").unwrap().millis, 900_000);
+        assert_eq!(CandleResolution::parse("1h").unwrap().millis, 3_600_000);
+        assert_eq!(CandleResolution::parse("1d").unwrap().millis, 86_400_000);
+        assert_eq!(CandleResolution::parse("1w").unwrap().millis, 604_800_000);
+        assert!(CandleResolution::parse("30s").is_none());
+    }
+}

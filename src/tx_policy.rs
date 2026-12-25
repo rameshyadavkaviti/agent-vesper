@@ -94,7 +94,7 @@ pub fn validate_intent(
     let notional = amount.zip(price).map(|(amount, price)| amount * price).filter(|v| v.is_finite());
     if amount.is_some() && price.is_some() && notional.is_none() { violations.push("notional_overflow"); }
     if notional.is_some_and(|v| v > policy.max_order_notional_usdc) { violations.push("order_notional_limit"); }
-    let deviation = price.map(|p| ((p / mid_price - 1.0).abs() * 10_000.0));
+    let deviation = price.map(|p| (p / mid_price - 1.0).abs() * 10_000.0);
     if deviation.is_some_and(|v| v > policy.max_slippage_bps) { violations.push("limit_price_deviation_exceeded"); }
     IntentValidation {
         intent_id: intent.intent_id.clone(),

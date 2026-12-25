@@ -166,7 +166,7 @@ mod tests {
     }
     #[test]
     fn walk_forward_never_unlocks_live_execution_without_signer_review() {
-        let rows = (0..100).map(|i| crate::strategy::tests::candle(i * 60_000, 1.0 + i as f64 * 0.01)).collect::<Vec<_>>();
+        let rows = (0..100).map(|i| { let close = 1.0 + i as f64 * 0.01; crate::market::Candle { pair: "XLM/USDC", resolution_ms: 60_000, bucket_start_ms: i * 60_000, open: close, high: close * 1.01, low: close * 0.99, close, base_volume_xlm: 10.0, quote_volume_usdc: close * 10.0, trade_count: 2, source: "test" } }).collect::<Vec<_>>();
         let report = crate::strategy::walk_forward_validate(&rows, 3, 10_000.0, 0.1, 10.0, 5.0).unwrap();
         let gate = assess_walk_forward(&report);
         assert!(!gate.eligible_for_live_review);

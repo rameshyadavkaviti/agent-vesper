@@ -286,6 +286,10 @@ impl EventStore {
             "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES(?1,?2,?3,?4,?5,'1.0',?6,NULL) ON CONFLICT(source,source_key) DO UPDATE SET kind=excluded.kind,event_time_ms=excluded.event_time_ms,ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
             params![kind,source,source_key,event_time_ms,ingested_at_ms,encoded],
         )?;
+        db.execute(
+            "DELETE FROM evidence WHERE kind=?1 AND id NOT IN (SELECT id FROM evidence WHERE kind=?1 ORDER BY id DESC LIMIT 5000)",
+            [kind],
+        )?;
         Ok(())
     }
 

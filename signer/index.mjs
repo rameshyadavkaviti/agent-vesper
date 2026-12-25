@@ -2,6 +2,7 @@ import { createServer } from "node:net";
 import { readFileSync, unlinkSync, mkdirSync, rmSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { Keypair, TransactionBuilder, Networks } from "@stellar/stellar-sdk/base";
 
 export const USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
@@ -41,6 +42,11 @@ export async function validateAndSignXdr(request, deps) {
   const { intent, transaction_xdr: xdr, network } = request;
   if (network !== "mainnet" || intent?.network !== "mainnet") throw new Error("wrong_network");
   if (typeof intent?.intent_id !== "string" || !intent.intent_id || intent.intent_id.length > 128) throw new Error("invalid_intent_id");
+  if (intent.schema_version !== "1.0" || !intent.strategy_version || intent.risk_policy_version !== "0.1.0") throw new Error("invalid_policy_metadata");
+  if (!Number.isInteger(Number(intent.max_fee_stroops)) || Number(intent.max_fee_stroops) <= 0 || Number(intent.max_fee_stroops) > Number(MAX_FEE_STROOPS)) throw new Error("invalid_intent_fee_limit");
+  if (!Array.isArray(intent.evidence_ids) || intent.evidence_ids.length === 0 || intent.evidence_ids.length > 50) throw new Error("invalid_evidence_references");
+  const nowMs = Date.now();
+  if (!Number.isFinite(Number(intent.expires_at_unix_ms)) || Number(intent.expires_at_unix_ms) <= nowMs || Number(intent.expires_at_unix_ms) > nowMs + 60_000) throw new Error("intent_expired_or_expiry_too_far");
   if (typeof xdr !== "string" || !xdr || xdr.length > 100_000) throw new Error("invalid_transaction_xdr");
   if (deps.killSwitchActive) throw new Error("global_kill_switch_active");
 
@@ -96,7 +102,7 @@ export async function validateAndSignXdr(request, deps) {
   const price = numberValue(op.price);
   const intendedAmount = Number(intent.amount_xlm);
   const intendedPrice = Number(intent.price_usdc_per_xlm);
-  if (!Number.isFinite(amountXlm) || amountXlm <= 0 || !Number.isFinite(price) || price <= 0) throw new Error("invalid_offer_amount_or_price");
+  if (!Number.isFinite(amountXlm) || amountXlm <= 0 || !Number.isFinite(price) || price <= 0 || !Number.isFinite(intendedAmount) || intendedAmount <= 0 || !Number.isFinite(intendedPrice) || intendedPrice <= 0) throw new Error("invalid_offer_amount_or_price");
   if (Math.abs(amountXlm - intendedAmount) > 0.0000001 || Math.abs(price - intendedPrice) > 0.00000001) {
     throw new Error("intent_offer_parameters_mismatch");
   }
@@ -185,7 +191,8 @@ function start() {
           try {
             const req = JSON.parse(line);
             if (req.command === "status") {
-              response = { ok: true, enabled: true, public_key: keypair.publicKey(), network: "mainnet", can_submit: false };
+              const killSwitchActive = (process.env.VESPER_KILL_SWITCH || "true").toLowerCase() !== "false";
+              response = { ok: true, process_ready: true, signing_blocked: killSwitchActive, public_key: keypair.publicKey(), network: "mainnet", can_submit: false };
             } else if (req.command === "sign") {
               const digest = createHash("sha256").update(req.transaction_xdr || "").digest("hex");
               const cached = cache.get(req.intent?.intent_id);
@@ -226,6 +233,6 @@ function start() {
   process.on("SIGINT", () => server.close(() => process.exit(0)));
 }
 
-if (process.env.NODE_ENV !== "test") {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { start(); } catch { process.stderr.write("VESPER isolated signer failed closed during startup\n"); process.exit(1); }
 }

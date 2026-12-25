@@ -407,4 +407,24 @@ mod tests {
         assert_eq!(events[0].id, created.id);
         assert_eq!(events[0].summary, "hello");
     }
+    #[test]
+    fn transaction_evidence_bundle_requires_fresh_complete_portfolio_and_market() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("evidence-gate.db"));
+        store.initialize().unwrap();
+        let now = 1_800_000_000_000_i64;
+        let portfolio = serde_json::json!({"portfolio_complete_for_live_risk":false});
+        let market = serde_json::json!({"pair":"XLM/USDC"});
+        store.record_evidence("portfolio.observation","test","portfolio",Some(now),now,&portfolio).unwrap();
+        store.record_evidence("market.analysis","test","market",Some(now),now,&market).unwrap();
+        let rows = store.recent_evidence(10).unwrap();
+        let ids = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert!(!store.evidence_bundle_is_fresh(&ids,now,120_000).unwrap());
+        let complete = serde_json::json!({"portfolio_complete_for_live_risk":true});
+        store.record_evidence("portfolio.observation","test","portfolio-complete",Some(now),now,&complete).unwrap();
+        let rows = store.recent_evidence(10).unwrap();
+        let ids = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert!(store.evidence_bundle_is_fresh(&ids,now,120_000).unwrap());
+    }
+
 }

@@ -32,7 +32,8 @@
 - GET /v1/strategies/paper-backtest — bearer-token protected; runs a deterministic 5/20 SMA paper backtest with next-candle execution and explicit fee/slippage assumptions.
 - GET /v1/strategies/walk-forward — bearer-token protected; evaluates three chronological out-of-sample folds and persists the report with a live-review gate.
 - GET /v1/risk/policy and POST /v1/risk/evaluate — expose provisional fail-closed risk limits and caller-supplied hypothetical checks; neither authorizes transactions.
-- GET /v1/wallet/observe — bearer-token protected; reads the account named by `STELLAR_ACCOUNT_PUBLIC_KEY`, persists a source-linked snapshot, and has no signing authority.\n- GET /v1/portfolio/observe — bearer-token protected; values the XLM/USDC subset using the live native order book, reports unpriced assets and concentration, and persists the snapshot.
+- GET /v1/wallet/observe — bearer-token protected; reads the account named by `STELLAR_ACCOUNT_PUBLIC_KEY`, persists a source-linked snapshot, and has no signing authority.
+- GET /v1/portfolio/observe — bearer-token protected; values the XLM/USDC subset using the live native order book, reports unpriced assets and concentration, and persists the snapshot.
 - POST /v1/events — bearer-token protected, append-only event record.
 - GET /v1/events — bearer-token protected, bounded recent event records.
 

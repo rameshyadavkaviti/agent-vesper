@@ -91,6 +91,7 @@ impl MarketClient {
                 "This is the Stellar-native order book only, not a consolidated cross-venue price.",
                 "Depth sums the returned top 20 levels and is not a full-market liquidity measure.",
                 "An empty or one-sided book is partial evidence and must not be treated as a tradable quote.",
+                "A locked or crossed book is rejected as invalid market data.",
             ],
         })
     }
@@ -100,7 +101,7 @@ fn analyze(book: &OrderBook) -> Result<(Option<f64>, Option<f64>, f64, f64), Str
     let parse = |level: &BookLevel| -> Result<(f64, f64), String> {
         let price = level.price.parse::<f64>().map_err(|e| format!("Invalid order-book price: {e}"))?;
         let amount = level.amount.parse::<f64>().map_err(|e| format!("Invalid order-book amount: {e}"))?;
-        if !price.is_finite() || price <= 0.0 || !amount.is_finite() || amount < 0.0 {
+        if !price.is_finite() || price <= 0.0 || !amount.is_finite() || amount <= 0.0 {
             return Err("Non-finite or out-of-range order-book value".into());
         }
         Ok((price, amount))
@@ -109,6 +110,11 @@ fn analyze(book: &OrderBook) -> Result<(Option<f64>, Option<f64>, f64, f64), Str
     let asks = book.asks.iter().map(parse).collect::<Result<Vec<_>, _>>()?;
     let best_bid = bids.iter().map(|(p, _)| *p).reduce(f64::max);
     let best_ask = asks.iter().map(|(p, _)| *p).reduce(f64::min);
+    if let (Some(bid), Some(ask)) = (best_bid, best_ask) {
+        if bid >= ask {
+            return Err("Locked or crossed order book: best bid must be below best ask".into());
+        }
+    }
     let bid_depth = bids.iter().map(|(_, amount)| amount).sum();
     let ask_depth = asks.iter().map(|(_, amount)| amount).sum();
     Ok((best_bid, best_ask, bid_depth, ask_depth))
@@ -138,11 +144,30 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_positive_prices() {
-        let book = OrderBook {
+    fn rejects_non_positive_prices_and_zero_amounts() {
+        let invalid_price = OrderBook {
             bids: vec![BookLevel { price: "0".into(), amount: "1".into() }],
             asks: vec![],
         };
-        assert!(analyze(&book).is_err());
+        let zero_amount = OrderBook {
+            bids: vec![BookLevel { price: "1".into(), amount: "0".into() }],
+            asks: vec![],
+        };
+        assert!(analyze(&invalid_price).is_err());
+        assert!(analyze(&zero_amount).is_err());
+    }
+
+    #[test]
+    fn rejects_locked_or_crossed_books() {
+        let locked = OrderBook {
+            bids: vec![BookLevel { price: "1.00".into(), amount: "1".into() }],
+            asks: vec![BookLevel { price: "1.00".into(), amount: "1".into() }],
+        };
+        let crossed = OrderBook {
+            bids: vec![BookLevel { price: "1.02".into(), amount: "1".into() }],
+            asks: vec![BookLevel { price: "1.01".into(), amount: "1".into() }],
+        };
+        assert!(analyze(&locked).is_err());
+        assert!(analyze(&crossed).is_err());
     }
 }

@@ -20,6 +20,7 @@ struct AppState {
     service: String,
     store: EventStore,
     market: MarketClient,
+    kill_switch_active: bool,
     started: Instant,
 }
 
@@ -84,7 +85,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
         "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation"],
         "capabilities_disabled":["research","wallet_signing","trade_execution","skill_ingestion","scheduler"],
-        "financial_execution":"locked","wallet_connected":false
+        "financial_execution":"locked","kill_switch_active":s.kill_switch_active,"wallet_connected":false
     })))
 }
 async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
@@ -189,6 +190,10 @@ async fn validate_transaction_intent(
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
     let mut validation = validate_intent(&intent, &expected_source, mid, now, &RiskPolicy::default());
+    if s.kill_switch_active {
+        validation.valid_for_signer_review = false;
+        validation.violations.push("global_kill_switch_active");
+    }
     let store = s.store.clone();
     let evidence_ids = intent.evidence_ids.clone();
     let evidence_ok = tokio::task::spawn_blocking(move || store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000))
@@ -310,13 +315,15 @@ async fn risk_policy(
     authorize(&h, s.token.as_deref())?;
     let policy = RiskPolicy::default();
     let value = serde_json::to_value(policy).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(json!({"policy":value,"status":"provisional_engineering_defaults","live_execution":"disabled"})))
+    Ok(Json(json!({"policy":value,"status":"provisional_engineering_defaults","live_execution":"disabled","kill_switch_active":s.kill_switch_active})))
 }
 
 async fn risk_evaluate(
     State(s): State<Arc<AppState>>, h: HeaderMap, Json(input): Json<RiskInput>
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
+    let mut input = input;
+    input.kill_switch_active |= s.kill_switch_active;
     let decision = RiskPolicy::default().evaluate(&input).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     Ok(Json(json!({
         "decision":decision,
@@ -672,10 +679,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|_| env::var("VESPER_HORIZON_URL"))
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
+    let kill_switch_active = env::var("VESPER_KILL_SWITCH")
+        .map(|value| !value.eq_ignore_ascii_case("false"))
+        .unwrap_or(true);
     let token = env::var("VESPER_API_TOKEN").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     let state = Arc::new(AppState {
         token, service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
-        store, market, started: Instant::now(),
+        store, market, kill_switch_active, started: Instant::now(),
     });
     let app = Router::new()
         .route("/", get(root)).route("/health", get(health))

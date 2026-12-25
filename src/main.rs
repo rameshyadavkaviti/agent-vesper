@@ -160,6 +160,70 @@ fn default_evidence_limit() -> u32 { 100 }
 #[derive(Deserialize)]
 struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
 
+async fn market_analysis(
+    State(s): State<Arc<AppState>>, h: HeaderMap
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let mut timeframes = Vec::new();
+    let mut returns = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut latest_bucket = 0_i64;
+    for name in ["1h", "1d", "1w"] {
+        let resolution = CandleResolution::parse(name).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+        let store = s.store.clone();
+        let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, 24))
+            .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|error| { tracing::error!(%error, "analysis candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+        match MarketFeatures::derive(&candles, resolution, now) {
+            Ok(features) => {
+                latest_bucket = latest_bucket.max(features.last_bucket_ms);
+                if features.freshness_age_ms > 2 * resolution.millis {
+                    warnings.push(format!("{} data is stale relative to two candle intervals", name));
+                }
+                if features.max_drawdown_pct >= 5.0 {
+                    warnings.push(format!("{} window contains a drawdown of at least 5 percent", name));
+                }
+                returns.push(features.cumulative_return_pct);
+                timeframes.push(json!({"resolution":name,"status":"available","features":features}));
+            }
+            Err(_) => timeframes.push(json!({"resolution":name,"status":"insufficient_history"})),
+        }
+    }
+    let alignment = if returns.len() != 3 {
+        "insufficient_multi_timeframe_history"
+    } else if returns.iter().all(|v| *v > 0.5) {
+        "positive_alignment"
+    } else if returns.iter().all(|v| *v < -0.5) {
+        "negative_alignment"
+    } else {
+        "mixed_alignment"
+    };
+    if warnings.is_empty() { warnings.push("No configured data-quality or drawdown warning was triggered; this is not evidence of low risk.".into()); }
+    let analysis = json!({
+        "schema_version":"1.0","pair":"XLM/USDC","network":"stellar-mainnet",
+        "as_of_unix_ms":now,"analysis_type":"deterministic_multi_timeframe_market_structure",
+        "timeframes":timeframes,"alignment":alignment,"warnings":warnings,
+        "decision_authority":"observe_only","trade_signal":null,
+        "limitations":[
+            "Uses only stored Stellar-native XLM/USDC trade aggregations, not cross-venue prices.",
+            "Missing trade intervals are not synthesized; incomplete history yields insufficient status.",
+            "No news, social sentiment, macro data, or wallet flows are included.",
+            "Alignment is descriptive and is not a forecast or investment recommendation."
+        ]
+    });
+    let store = s.store.clone();
+    let payload = analysis.clone();
+    let source_key = format!("XLM/USDC:multi_tf:{}", latest_bucket);
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "market.analysis", "vesper_deterministic_analysis", &source_key,
+        if latest_bucket > 0 { Some(latest_bucket) } else { None }, now, &payload
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "analysis evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(analysis))
+}
+
 async fn market_features(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<FeatureQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -327,6 +391,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/evidence", get(evidence))
         .route("/v1/market/xlm-usdc/features", get(market_features))
+        .route("/v1/market/xlm-usdc/analysis", get(market_analysis))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

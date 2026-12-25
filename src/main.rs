@@ -156,6 +156,7 @@ async fn market_candles(
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
     let end = q.end_time.unwrap_or(now);
+    if end > now { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
     let explicit_start = q.start_time;
     let store_for_checkpoint = s.store.clone();
     let watermark = tokio::task::spawn_blocking(move || store_for_checkpoint.candle_watermark(resolution.millis))

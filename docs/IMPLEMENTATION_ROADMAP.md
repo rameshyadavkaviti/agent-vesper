@@ -46,6 +46,7 @@ The first release is complete only when read-only intelligence, durable evidence
 ### Stage 3 — Stellar public-network evidence
 - [x] Add a one-page-per-request asset catalogue scanner with durable cursor and compact metadata upserts.
 - [x] Add a global operations scanner that starts at the current Horizon tip and persists new operation evidence with a durable cursor; historical backfill remains a separate bounded task.
+- [x] Add a paginated liquidity-pool catalogue scanner with source-linked reserve/share/fee/trustline metadata.
 - Incrementally ingest trades, liquidity pools, asset metadata, account/operation events, and relevant ledger activity.
 - Use durable cursors/checkpoints, deduplication keys, bounded batches, and backpressure.
 - Keep raw payload retention selective; persist compact normalized facts plus source identifiers.

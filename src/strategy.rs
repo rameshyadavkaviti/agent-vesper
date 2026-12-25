@@ -241,7 +241,6 @@ pub fn walk_forward_validate(
     })
 }
 
-#[derive(Debug, Clone, Serialize)]
 #[cfg(test)]
 mod tests {
     use super::*;

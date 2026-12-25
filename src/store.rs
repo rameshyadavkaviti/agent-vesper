@@ -284,14 +284,21 @@ impl EventStore {
         let mut has_portfolio = false;
         let mut has_market = false;
         for id in ids {
-            let row: Option<(String, i64)> = db.query_row(
-                "SELECT kind,ingested_at_ms FROM evidence WHERE id=?1", [id],
-                |r| Ok((r.get(0)?,r.get(1)?)),
+            let row: Option<(String, i64, String)> = db.query_row(
+                "SELECT kind,ingested_at_ms,payload_json FROM evidence WHERE id=?1", [id],
+                |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
             ).optional()?;
-            let Some((kind, ingested_at_ms)) = row else { return Ok(false); };
+            let Some((kind, ingested_at_ms, payload_json)) = row else { return Ok(false); };
             let age = now_ms.saturating_sub(ingested_at_ms);
             if age < 0 || age > max_age_ms { return Ok(false); }
-            if kind == "portfolio.observation" { has_portfolio = true; }
+            if kind == "portfolio.observation" {
+                let payload: serde_json::Value = serde_json::from_str(&payload_json)
+                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e)))?;
+                if payload.get("portfolio_complete_for_live_risk").and_then(|v| v.as_bool()) != Some(true) {
+                    return Ok(false);
+                }
+                has_portfolio = true;
+            }
             if matches!(kind.as_str(), "market.analysis" | "market.features" | "market.snapshot") { has_market = true; }
         }
         Ok(has_portfolio && has_market)

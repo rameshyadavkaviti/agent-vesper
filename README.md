@@ -28,7 +28,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - Public-key-only Stellar account observation using `STELLAR_ACCOUNT_PUBLIC_KEY`; account balances and liabilities are source-linked in the evidence store. No signing secret is read.
 - A partial-aware XLM/USDC portfolio valuation and concentration snapshot; non-XLM/USDC assets are reported as unpriced rather than assigned invented values.
 - Structured logs and explicit capability/authority reporting.
-- No wallet keys, seed phrases, signing, trading, or external financial side effects.
+- An isolated Node signer process runs under a separate OS user; the Rust runtime never receives the signing secret. Signing is blocked by the default-on kill switch and incomplete portfolio coverage. No transaction submission endpoint exists.
 
 | Method | Path | Access |
 |---|---|---|
@@ -51,7 +51,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | POST | `/v1/risk/evaluate` | Bearer token |
 | GET | `/v1/wallet/observe` | Bearer token |
 | GET | `/v1/portfolio/observe` | Bearer token |
-| POST | `/v1/transactions/intent/validate` | Bearer token |
+| POST | `/v1/transactions/intent/validate` | Bearer token |\n| GET | `/v1/signer/status` | Bearer token |\n| POST | `/v1/transactions/sign` | Bearer token; locked by default |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 
@@ -60,7 +60,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 ## Configuration
 - `PORT` (default 8080)
 - `VESPER_API_TOKEN` (required for private API routes)
-- `VESPER_KILL_SWITCH` (default `true`; only the literal value `false` disables the server-side kill switch)
+- `VESPER_KILL_SWITCH` (default `true`; only the literal value `false` disables the server-side kill switch)\n- `VESPER_SIGNING_SECRET` (optional; provision only after all release gates; entrypoint transfers it to an ephemeral file for the isolated signer and unsets it before starting Rust)
 - `VESPER_DATA_DIR` (default `/data`)
 - `STELLAR_NETWORK` (default `mainnet`; this runtime currently rejects other networks)
 - `STELLAR_HORIZON_URL` (default `https://horizon.stellar.org`; preferred)

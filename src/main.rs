@@ -103,6 +103,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"risk_policy","name":"Hypothetical order risk checks","enabled":true,"stage":"implemented","authority":"simulation-only"},
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_operations","name":"Incremental global Stellar operations scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_read","name":"Stellar account observation by public key","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"portfolio_observation","name":"XLM/USDC valued wallet subset and concentration","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -450,6 +451,46 @@ async fn evidence(
     Ok(Json(json!({"evidence":rows,"returned":returned,"total":count,"limit":q.limit})))
 }
 
+async fn scan_stellar_operations(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let limit = q.limit.unwrap_or(200);
+    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let cursor = tokio::task::spawn_blocking(move || store.operation_scan_cursor())
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "operations cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    if cursor.is_none() {
+        let latest = s.market.operations_page(None, "desc", 1).await.map_err(|error| {
+            tracing::warn!(%error, "initial Stellar operations cursor retrieval failed"); StatusCode::BAD_GATEWAY
+        })?;
+        let initial_cursor = latest.next_cursor.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let store = s.store.clone();
+        let saved_cursor = initial_cursor.clone();
+        tokio::task::spawn_blocking(move || store.set_scan_cursor("operations", &saved_cursor, scanned_at))
+            .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|error| { tracing::error!(%error, "initial operations cursor persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+        return Ok(Json(json!({"stream":"stellar_operations","initialized":true,"received":0,"cursor":initial_cursor,"next_action":"Call again to ingest newly closed-ledger operations.","authority":"read_only"})));
+    }
+    let page = s.market.operations_page(cursor.as_deref(), "asc", limit).await.map_err(|error| {
+        tracing::warn!(%error, "Stellar operations page retrieval failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let store = s.store.clone();
+    let records = page.records.clone();
+    let next_cursor = page.next_cursor.clone();
+    let persisted = tokio::task::spawn_blocking(move || store.persist_operation_page(&records, next_cursor.as_deref(), scanned_at))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "Stellar operations persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({
+        "stream":"stellar_operations","initialized":false,"received":page.records.len(),
+        "upserted":persisted,"has_more":page.has_more,"cursor":page.next_cursor.or(cursor),
+        "next_action":"Call again to continue from the durable cursor.","authority":"read_only"
+    })))
+}
+
 async fn scan_stellar_assets(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -572,6 +613,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
+        .route("/v1/stellar/operations/scan", get(scan_stellar_operations))
         .route("/v1/evidence", get(evidence))
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))

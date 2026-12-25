@@ -391,3 +391,75 @@ impl MarketClient {
         Ok(AssetPage { assets, next_cursor, has_more })
     }
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MarketFeatures {
+    pub schema_version: &'static str,
+    pub pair: &'static str,
+    pub resolution: &'static str,
+    pub observations: usize,
+    pub first_bucket_ms: i64,
+    pub last_bucket_ms: i64,
+    pub first_close: f64,
+    pub last_close: f64,
+    pub cumulative_return_pct: f64,
+    pub realized_volatility_pct: f64,
+    pub max_drawdown_pct: f64,
+    pub mean_intrabar_range_pct: f64,
+    pub base_volume_xlm: f64,
+    pub quote_volume_usdc: f64,
+    pub trade_count: i64,
+    pub freshness_age_ms: i64,
+}
+
+impl MarketFeatures {
+    pub fn derive(candles: &[Candle], resolution: CandleResolution, now_ms: i64) -> Result<Self, String> {
+        if candles.len() < 2 { return Err("At least two stored candles are required".into()); }
+        let first = candles.first().ok_or("Missing first candle")?;
+        let last = candles.last().ok_or("Missing last candle")?;
+        if candles.iter().any(|c| c.resolution_ms != resolution.millis || c.pair != "XLM/USDC"
+            || !c.close.is_finite() || c.close <= 0.0 || !c.high.is_finite()
+            || !c.low.is_finite() || c.high < c.low) {
+            return Err("Invalid or mixed candle series".into());
+        }
+        let mut sum_squared_log_returns = 0.0_f64;
+        let mut peak = first.close;
+        let mut max_drawdown = 0.0_f64;
+        let mut range_sum = 0.0_f64;
+        let mut base_volume = 0.0_f64;
+        let mut quote_volume = 0.0_f64;
+        let mut trade_count = 0_i64;
+        for (index, candle) in candles.iter().enumerate() {
+            if index > 0 {
+                let previous = candles[index - 1].close;
+                let log_return = (candle.close / previous).ln();
+                if !log_return.is_finite() { return Err("Invalid candle return".into()); }
+                sum_squared_log_returns += log_return * log_return;
+            }
+            peak = peak.max(candle.close);
+            max_drawdown = max_drawdown.max((peak - candle.close) / peak);
+            range_sum += (candle.high - candle.low) / candle.close;
+            base_volume += candle.base_volume_xlm;
+            quote_volume += candle.quote_volume_usdc;
+            trade_count += candle.trade_count;
+        }
+        let cumulative_return_pct = (last.close / first.close - 1.0) * 100.0;
+        let realized_volatility_pct = sum_squared_log_returns.sqrt() * 100.0;
+        let max_drawdown_pct = max_drawdown * 100.0;
+        let mean_intrabar_range_pct = range_sum / candles.len() as f64 * 100.0;
+        if !cumulative_return_pct.is_finite() || !realized_volatility_pct.is_finite()
+            || !max_drawdown_pct.is_finite() || !mean_intrabar_range_pct.is_finite()
+            || !base_volume.is_finite() || !quote_volume.is_finite() {
+            return Err("Non-finite derived market feature".into());
+        }
+        Ok(Self {
+            schema_version: "1.0", pair: "XLM/USDC", resolution: resolution.name,
+            observations: candles.len(), first_bucket_ms: first.bucket_start_ms,
+            last_bucket_ms: last.bucket_start_ms, first_close: first.close, last_close: last.close,
+            cumulative_return_pct, realized_volatility_pct, max_drawdown_pct,
+            mean_intrabar_range_pct, base_volume_xlm: base_volume,
+            quote_volume_usdc: quote_volume, trade_count,
+            freshness_age_ms: now_ms.saturating_sub(last.bucket_start_ms),
+        })
+    }
+}

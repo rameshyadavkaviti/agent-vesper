@@ -50,7 +50,7 @@ The VESPER_API_TOKEN variable has **not** been configured. Until the owner adds 
 ## Verification gaps
 
 - Railway deployment and its /health probe are verified from platform deployment state and runtime logs.
-- The GitHub Actions test workflow is committed, but no successful test run has yet been verified. Earlier runs exposed a test import-path issue and then a runner action-resolution failure; the workflow has since been corrected to use python -m pytest and stable action release tags. Recheck on the next user-originated push or pull request.
+- GitHub Actions workflow run 4 (commit cb70ab70ef2b5bb591edc5de8f4211e290a3a447) completed successfully: 4 tests passed, with one upstream Starlette/AnyIO deprecation warning. The workflow uses python -m pytest and stable action release tags.
 - Authenticated API behavior and persistence across a redeployment still require owner configuration of VESPER_API_TOKEN and an end-to-end check.
 - The Railway-generated domain is provisioned; external reachability was not independently verified in this assessment.
 

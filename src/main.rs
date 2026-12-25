@@ -1,5 +1,6 @@
 mod market;
 mod store;
+mod strategy;
 
 use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
@@ -77,7 +78,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting"],
         "capabilities_disabled":["research","wallet_read","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
@@ -95,6 +96,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"market_data","name":"XLM/USDC Stellar market data and historical candles","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_analysis","name":"Multi-timeframe descriptive analysis","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"paper_backtesting","name":"Deterministic historical paper backtesting","enabled":true,"stage":"implemented","authority":"simulation-only"},
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -161,6 +163,37 @@ fn default_evidence_limit() -> u32 { 100 }
 
 #[derive(Deserialize)]
 struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
+
+#[derive(Deserialize)]
+struct BacktestQuery { resolution: Option<String>, lookback: Option<u32> }
+
+async fn paper_backtest(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<BacktestQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let resolution = CandleResolution::parse(q.resolution.as_deref().unwrap_or("1h"))
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let lookback = q.lookback.unwrap_or(500);
+    if !(21..=2000).contains(&lookback) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "paper backtest candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let report = strategy::sma_cross_backtest(&candles, 10_000.0, 0.10, 10.0, 5.0)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let payload = serde_json::to_value(&report).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let as_of = candles.last().map(|c| c.bucket_start_ms);
+    let source_key = format!("{}:{}:{}:{}", report.pair, report.resolution_ms, report.strategy_version, as_of.unwrap_or(0));
+    let store = s.store.clone();
+    let saved = payload.clone();
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "strategy.paper_backtest", "vesper_paper_engine", &source_key, as_of,
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64,
+        &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "paper backtest evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({"report":payload,"execution_authority":"none","mode":"paper_only"})))
+}
 
 async fn market_analysis(
     State(s): State<Arc<AppState>>, h: HeaderMap
@@ -394,6 +427,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/evidence", get(evidence))
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))
+        .route("/v1/strategies/paper-backtest", get(paper_backtest))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

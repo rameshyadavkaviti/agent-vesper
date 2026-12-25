@@ -44,6 +44,7 @@ The first release is complete only when read-only intelligence, durable evidence
 - Acceptance: repeat scans do not duplicate records; interrupted scans resume from persisted watermarks; timestamps and volume units are tested.
 
 ### Stage 3 — Stellar public-network evidence
+- [x] Add a one-page-per-request asset catalogue scanner with durable cursor and compact metadata upserts.
 - Incrementally ingest trades, liquidity pools, asset metadata, account/operation events, and relevant ledger activity.
 - Use durable cursors/checkpoints, deduplication keys, bounded batches, and backpressure.
 - Keep raw payload retention selective; persist compact normalized facts plus source identifiers.

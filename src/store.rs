@@ -46,6 +46,14 @@ impl EventStore {
                 PRIMARY KEY(pair,resolution_ms,bucket_start_ms)
             );
             CREATE INDEX IF NOT EXISTS idx_market_candles_time ON market_candles(pair,resolution_ms,bucket_start_ms DESC);
+            CREATE TABLE IF NOT EXISTS evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, source TEXT NOT NULL,
+                source_key TEXT NOT NULL, event_time_ms INTEGER, ingested_at_ms INTEGER NOT NULL,
+                schema_version TEXT NOT NULL, payload_json TEXT NOT NULL, confidence REAL,
+                UNIQUE(source,source_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_evidence_event_time ON evidence(event_time_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_evidence_kind_time ON evidence(kind,event_time_ms DESC);
             CREATE TABLE IF NOT EXISTS stellar_assets (
                 asset_type TEXT NOT NULL, asset_code TEXT NOT NULL, asset_issuer TEXT NOT NULL,
                 paging_token TEXT NOT NULL UNIQUE, num_claimable_balances INTEGER NOT NULL,
@@ -99,6 +107,12 @@ impl EventStore {
                 "INSERT INTO stellar_assets(asset_type,asset_code,asset_issuer,paging_token,num_claimable_balances,num_contracts,num_liquidity_pools,accounts_json,balances_json,flags_json,updated_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(asset_type,asset_code,asset_issuer) DO UPDATE SET paging_token=excluded.paging_token,num_claimable_balances=excluded.num_claimable_balances,num_contracts=excluded.num_contracts,num_liquidity_pools=excluded.num_liquidity_pools,accounts_json=excluded.accounts_json,balances_json=excluded.balances_json,flags_json=excluded.flags_json,updated_at_ms=excluded.updated_at_ms",
                 params![asset.asset_type,asset.asset_code,asset.asset_issuer,asset.paging_token,asset.num_claimable_balances,asset.num_contracts,asset.num_liquidity_pools,asset.accounts.to_string(),asset.balances.to_string(),asset.flags.to_string(),scanned_at_ms],
             )?;
+            let payload = serde_json::to_string(asset)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.asset','stellar_horizon_assets',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer),scanned_at_ms,payload],
+            )?;
         }
         if let Some(cursor) = next_cursor {
             tx.execute(
@@ -108,6 +122,29 @@ impl EventStore {
         }
         tx.commit()?;
         Ok(changed)
+    }
+
+    pub fn recent_evidence(&self, limit: u32) -> rusqlite::Result<Vec<serde_json::Value>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT id,kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence FROM evidence ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map([limit], |r| {
+            let payload: String = r.get(7)?;
+            let payload: serde_json::Value = serde_json::from_str(&payload)
+                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e)))?;
+            Ok(serde_json::json!({
+                "id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,
+                "source":r.get::<_,String>(2)?,"source_key":r.get::<_,String>(3)?,
+                "event_time_ms":r.get::<_,Option<i64>>(4)?,"ingested_at_ms":r.get::<_,i64>(5)?,
+                "schema_version":r.get::<_,String>(6)?,"payload":payload,
+                "confidence":r.get::<_,Option<f64>>(8)?
+            }))
+        })?;
+        rows.collect()
+    }
+
+    pub fn evidence_count(&self) -> rusqlite::Result<u64> {
+        let db = self.connect()?;
+        db.query_row("SELECT COUNT(*) FROM evidence", [], |r| r.get(0))
     }
 
     pub fn asset_count(&self) -> rusqlite::Result<u64> {
@@ -123,6 +160,12 @@ impl EventStore {
             changed += tx.execute(
                 "INSERT INTO market_candles(pair,resolution_ms,bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count,source,retrieved_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(pair,resolution_ms,bucket_start_ms) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,base_volume_xlm=excluded.base_volume_xlm,quote_volume_usdc=excluded.quote_volume_usdc,trade_count=excluded.trade_count,source=excluded.source,retrieved_at_ms=excluded.retrieved_at_ms",
                 params![candle.pair,candle.resolution_ms,candle.bucket_start_ms,candle.open,candle.high,candle.low,candle.close,candle.base_volume_xlm,candle.quote_volume_usdc,candle.trade_count,candle.source,retrieved_at_ms],
+            )?;
+            let payload = serde_json::to_string(candle)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('market.candle','stellar_horizon_trade_aggregations',?1,?2,?3,'1.0',?4,1.0) ON CONFLICT(source,source_key) DO UPDATE SET event_time_ms=excluded.event_time_ms,ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}:{}",candle.pair,candle.resolution_ms,candle.bucket_start_ms),candle.bucket_start_ms,retrieved_at_ms,payload],
             )?;
         }
         tx.execute(

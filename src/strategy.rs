@@ -24,6 +24,8 @@ pub struct BacktestReport {
     pub pair: &'static str,
     pub resolution_ms: i64,
     pub observations: usize,
+    pub evaluation_start_ms: i64,
+    pub evaluation_end_ms: i64,
     pub initial_equity_usdc: f64,
     pub final_equity_usdc: f64,
     pub realized_pnl_usdc: f64,
@@ -53,7 +55,14 @@ pub fn sma_cross_backtest(
     fee_bps: f64,
     slippage_bps: f64,
 ) -> Result<BacktestReport, String> {
-    if candles.len() < SLOW_WINDOW + 1 {
+    sma_cross_backtest_from(candles, SLOW_WINDOW - 1, initial_equity, allocation_fraction, fee_bps, slippage_bps)
+}
+
+pub fn sma_cross_backtest_from(
+    candles: &[Candle], evaluation_start_index: usize,
+    initial_equity: f64, allocation_fraction: f64, fee_bps: f64, slippage_bps: f64,
+) -> Result<BacktestReport, String> {
+    if candles.len() < SLOW_WINDOW + 1 || evaluation_start_index < SLOW_WINDOW - 1 || evaluation_start_index >= candles.len() - 1 {
         return Err("At least 21 candles are required for the 5/20 SMA strategy".into());
     }
     if !initial_equity.is_finite() || initial_equity <= 0.0
@@ -85,7 +94,7 @@ pub fn sma_cross_backtest(
     let mut equity_peak = initial_equity;
     let mut max_drawdown = 0.0_f64;
 
-    for index in (SLOW_WINDOW - 1)..(candles.len() - 1) {
+    for index in evaluation_start_index..(candles.len() - 1) {
         let fast_start = index + 1 - FAST_WINDOW;
         let fast_sma = candles[fast_start..=index].iter().map(|c| c.close).sum::<f64>() / FAST_WINDOW as f64;
         let slow_start = index + 1 - SLOW_WINDOW;
@@ -161,7 +170,9 @@ pub fn sma_cross_backtest(
         strategy_version: "0.1.0",
         pair: "XLM/USDC",
         resolution_ms,
-        observations: candles.len(),
+        observations: candles.len() - evaluation_start_index,
+        evaluation_start_ms: candles[evaluation_start_index].bucket_start_ms,
+        evaluation_end_ms: candles.last().map(|c| c.bucket_start_ms).unwrap_or(candles[evaluation_start_index].bucket_start_ms),
         initial_equity_usdc: initial_equity,
         final_equity_usdc: final_equity,
         realized_pnl_usdc: realized_pnl,
@@ -185,6 +196,52 @@ pub fn sma_cross_backtest(
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct WalkForwardReport {
+    pub schema_version: &'static str,
+    pub strategy_id: &'static str,
+    pub strategy_version: &'static str,
+    pub folds: Vec<BacktestReport>,
+    pub total_closed_trades: usize,
+    pub average_fold_return_pct: f64,
+    pub worst_fold_drawdown_pct: f64,
+    pub aggregate_realized_pnl_usdc: f64,
+    pub aggregate_fees_usdc: f64,
+    pub all_folds_closed: bool,
+}
+
+pub fn walk_forward_validate(
+    candles: &[Candle], fold_count: usize,
+    initial_equity: f64, allocation_fraction: f64, fee_bps: f64, slippage_bps: f64,
+) -> Result<WalkForwardReport, String> {
+    if fold_count < 2 || candles.len() < SLOW_WINDOW + fold_count * 2 {
+        return Err("Insufficient candles for requested walk-forward folds".into());
+    }
+    let warmup = SLOW_WINDOW - 1;
+    let fold_size = (candles.len() - warmup) / fold_count;
+    if fold_size < 2 { return Err("Each walk-forward fold requires at least two evaluation candles".into()); }
+    let mut folds = Vec::with_capacity(fold_count);
+    for fold in 0..fold_count {
+        let eval_start = warmup + fold * fold_size;
+        let eval_end = if fold + 1 == fold_count { candles.len() } else { warmup + (fold + 1) * fold_size };
+        let slice_start = eval_start - warmup;
+        let window = &candles[slice_start..eval_end];
+        folds.push(sma_cross_backtest_from(window, warmup, initial_equity, allocation_fraction, fee_bps, slippage_bps)?);
+    }
+    let total_closed_trades = folds.iter().map(|f| f.closed_trades).sum();
+    let average_fold_return_pct = folds.iter().map(|f| f.return_pct).sum::<f64>() / folds.len() as f64;
+    let worst_fold_drawdown_pct = folds.iter().map(|f| f.max_drawdown_pct).fold(0.0_f64, f64::max);
+    let aggregate_realized_pnl_usdc = folds.iter().map(|f| f.realized_pnl_usdc).sum();
+    let aggregate_fees_usdc = folds.iter().map(|f| f.total_fees_usdc).sum();
+    let all_folds_closed = folds.iter().all(|f| !f.open_position);
+    Ok(WalkForwardReport {
+        schema_version: "1.0", strategy_id: "sma_crossover_long_only", strategy_version: "0.1.0",
+        folds, total_closed_trades, average_fold_return_pct, worst_fold_drawdown_pct,
+        aggregate_realized_pnl_usdc, aggregate_fees_usdc, all_folds_closed,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +253,16 @@ mod tests {
             base_volume_xlm: 10.0, quote_volume_usdc: close * 10.0,
             trade_count: 2, source: "test",
         }
+    }
+
+    #[test]
+    fn walk_forward_uses_separate_chronological_folds_and_keeps_live_blocked() {
+        let rows = (0..100).map(|i| candle(i * 60_000, 1.0 + i as f64 * 0.01)).collect::<Vec<_>>();
+        let report = walk_forward_validate(&rows, 3, 10_000.0, 0.1, 10.0, 5.0).unwrap();
+        assert_eq!(report.folds.len(), 3);
+        assert!(report.folds[0].evaluation_end_ms < report.folds[1].evaluation_start_ms);
+        assert_eq!(report.total_closed_trades, 0);
+        assert!(!report.all_folds_closed);
     }
 
     #[test]

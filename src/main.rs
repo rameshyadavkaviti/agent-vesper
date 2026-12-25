@@ -396,16 +396,18 @@ async fn market_candles(
     let resolution = CandleResolution::parse(&q.resolution).ok_or(StatusCode::BAD_REQUEST)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
-    let end = q.end_time.unwrap_or(now);
-    if end > now { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let requested_end = q.end_time.unwrap_or(now);
+    if requested_end > now { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let end = requested_end.div_euclid(resolution.millis) * resolution.millis;
     let explicit_start = q.start_time;
     let store_for_checkpoint = s.store.clone();
     let watermark = tokio::task::spawn_blocking(move || store_for_checkpoint.candle_watermark(resolution.millis))
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(|error| { tracing::error!(%error, "candle watermark query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    let start = explicit_start.unwrap_or_else(|| watermark
+    let requested_start = explicit_start.unwrap_or_else(|| watermark
         .map(|w| w.saturating_sub(2 * resolution.millis))
         .unwrap_or_else(|| end.saturating_sub(resolution.max_window_ms)));
+    let start = requested_start.div_euclid(resolution.millis) * resolution.millis;
     if start < 0 || end <= start || end - start > resolution.max_window_ms {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }

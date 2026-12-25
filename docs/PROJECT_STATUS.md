@@ -90,3 +90,14 @@ The server-side global kill switch is active by default. Only the exact case-ins
 ## Reproducible builds
 
 CI generates Cargo.lock on first run, commits it to the PR branch, and runs Clippy/tests with --locked. The Docker release build also uses --locked.
+
+## Live Railway state (2026-12-25)
+
+- Production service: agent-vesper, reported Online by Railway.
+- Latest successful deployment: a9fbc429-132b-4bc5-8612-6963c39c0ff9, running commit 7cc59e0cad8ec27073a49e037f4a87764362538d.
+- Public domain: agent-vesper-production.up.railway.app (port 8080).
+- Railway source integration is disconnected (service source is null); GitHub merges do not automatically deploy the newer code.
+- The current GitHub main branch is ahead of the deployed commit. The new scanners, walk-forward analysis, portfolio observation, transaction-intent validator, and global kill switch are not in Production yet.
+- Railway variable names currently include STELLAR_ACCOUNT_PUBLIC_KEY, STELLAR_HORIZON_URL, STELLAR_NETWORK, and VESPER_API_TOKEN. Values remain redacted and were not read.
+- VESPER_KILL_SWITCH is not currently configured; the new runtime therefore defaults it to active. VESPER_SIGNING_SECRET is not configured.
+- Direct HTTP verification was not possible from the execution environment; deployment status is based on Railway's service/deployment state, not a direct /health request.

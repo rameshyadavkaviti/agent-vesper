@@ -658,7 +658,7 @@ impl MarketClient {
             let id = string_field("id").unwrap_or_else(|| paging_token.clone());
             let operation_type = string_field("type").ok_or_else(|| "Horizon operation is missing type".to_owned())?;
             let mut details = serde_json::Map::new();
-            for key in ["amount","asset_type","asset_code","asset_issuer","from","to","destination","price","price_r","offer_id","liquidity_pool_id","reserve_a","reserve_b","claimants","balance_id","starting_balance","funder","account","into","path","trustor","trustee"] {
+            for key in ["amount","asset_type","asset_code","asset_issuer","selling_asset_type","selling_asset_code","selling_asset_issuer","buying_asset_type","buying_asset_code","buying_asset_issuer","source_asset_type","source_asset_code","source_asset_issuer","destination_asset_type","destination_asset_code","destination_asset_issuer","from","to","destination","price","price_r","offer_id","liquidity_pool_id","reserve_a","reserve_b","claimants","balance_id","starting_balance","funder","account","into","path","trustor","trustee","authorize","authorize_to_maintain_liabilities","trustline_flags","liquidity_pool_fee_bp"] {
                 if let Some(value) = raw.get(key) { details.insert(key.to_owned(), value.clone()); }
             }
             records.push(StellarOperation {

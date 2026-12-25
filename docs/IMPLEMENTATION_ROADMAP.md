@@ -88,6 +88,7 @@ The first release is complete only when read-only intelligence, durable evidence
 - Acceptance: adversarial tests prove every limit blocks prohibited transactions.
 
 ### Stage 8 — Wallet observation and isolated signing
+- [x] Add public-key-only Stellar account observation and source-linked balance/liability snapshots.
 - Start with public-key-only account observation; never require a secret for read-only access.
 - Keep signing isolated from the analysis runtime, ideally in a separate minimal signer process/service.
 - Accept only a fully specified, policy-approved transaction envelope; independently decode and validate destination, asset, amount, fee, sequence, memo, expiry, and network.

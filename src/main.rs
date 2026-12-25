@@ -296,6 +296,21 @@ async fn sign_transaction(
         tracing::warn!(%error, "isolated signer rejected or unavailable"); StatusCode::SERVICE_UNAVAILABLE
     })?;
     if signed.get("ok").and_then(Value::as_bool) != Some(true) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let audit = json!({
+        "intent_id":request.intent.intent_id,
+        "transaction_hash":signed.get("transaction_hash"),
+        "signer_public_key":signed.get("signer_public_key"),
+        "sequence":signed.get("sequence"),
+        "signed_at_unix_ms":now,
+        "submitted":false
+    });
+    let store = s.store.clone();
+    let intent_id = request.intent.intent_id.clone();
+    let inserted = tokio::task::spawn_blocking(move || store.record_evidence_once(
+        "transaction.signed", "vesper_isolated_signer", &intent_id, Some(now), now, &audit
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if !inserted { return Err(StatusCode::CONFLICT); }
     Ok(Json(json!({"signed":signed,"submitted":false,"execution_authority":"signing only; submission disabled"})))
 }
 

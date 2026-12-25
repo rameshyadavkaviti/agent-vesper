@@ -120,8 +120,8 @@ impl EventStore {
             let payload = serde_json::to_string(pool)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             changed += tx.execute(
-                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.liquidity_pool','stellar_horizon_liquidity_pools',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
-                params![pool.pool_id,scanned_at_ms,payload],
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.liquidity_pool','stellar_horizon_liquidity_pools',?1,?2,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}",pool.pool_id,pool.last_modified_ledger.unwrap_or(0)),scanned_at_ms,payload],
             )?;
         }
         if has_more {
@@ -178,8 +178,8 @@ impl EventStore {
             let payload = serde_json::to_string(asset)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             tx.execute(
-                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.asset','stellar_horizon_assets',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
-                params![format!("{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer),scanned_at_ms,payload],
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.asset','stellar_horizon_assets',?1,?2,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer,scanned_at_ms.div_euclid(86_400_000)),scanned_at_ms,payload],
             )?;
         }
         if has_more {

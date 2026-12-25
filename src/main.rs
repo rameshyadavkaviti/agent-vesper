@@ -80,8 +80,8 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","risk_policy"],
-        "capabilities_disabled":["research","wallet_read","skill_ingestion","scheduler"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","risk_policy","wallet_read"],
+        "capabilities_disabled":["research","wallet_signing","trade_execution","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
 }
@@ -103,7 +103,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
-            {"id":"wallet_read","name":"Wallet/account observation","enabled":false,"stage":"planned","authority":"read-only"},
+            {"id":"wallet_read","name":"Stellar account observation by public key","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"skill_ingestion","name":"GitHub skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-write-after-validation"},
@@ -169,6 +169,29 @@ struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
 
 #[derive(Deserialize)]
 struct BacktestQuery { resolution: Option<String>, lookback: Option<u32> }
+
+async fn wallet_observe(
+    State(s): State<Arc<AppState>>, h: HeaderMap
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let account_id = env::var("STELLAR_ACCOUNT_PUBLIC_KEY")
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let snapshot = s.market.account_snapshot(&account_id).await.map_err(|error| {
+        tracing::warn!(%error, "Stellar public account observation failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let payload = serde_json::to_value(&snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let store = s.store.clone();
+    let saved = payload.clone();
+    let key = snapshot.account_id.clone();
+    let event_time = snapshot.retrieved_at_unix_ms as i64;
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "stellar.account_snapshot", "stellar_horizon_account", &key,
+        Some(event_time), event_time, &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "wallet observation evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({"account":payload,"authority":"public_read_only_no_signing"})))
+}
 
 async fn risk_policy(
     State(s): State<Arc<AppState>>, h: HeaderMap
@@ -452,6 +475,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))
         .route("/v1/strategies/paper-backtest", get(paper_backtest))
+        .route("/v1/wallet/observe", get(wallet_observe))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))

@@ -164,6 +164,15 @@ mod tests {
         input.daily_loss_pct = -1.0;
         assert!(RiskPolicy::default().evaluate(&input).is_err());
     }
+    #[test]
+    fn walk_forward_never_unlocks_live_execution_without_signer_review() {
+        let rows = (0..100).map(|i| crate::strategy::tests::candle(i * 60_000, 1.0 + i as f64 * 0.01)).collect::<Vec<_>>();
+        let report = crate::strategy::walk_forward_validate(&rows, 3, 10_000.0, 0.1, 10.0, 5.0).unwrap();
+        let gate = assess_walk_forward(&report);
+        assert!(!gate.eligible_for_live_review);
+        assert!(!gate.live_execution_enabled);
+        assert!(gate.blockers.contains(&"independent_signer_and_live_portfolio_risk_controls_not_implemented"));
+    }
 }
 
 

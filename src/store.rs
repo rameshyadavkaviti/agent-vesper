@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use crate::market::Candle;
 use std::{path::PathBuf, time::Duration};
@@ -74,7 +74,7 @@ impl EventStore {
     }
 
 
-    pub fn upsert_candles(&self, candles: &[Candle], retrieved_at_ms: i64) -> rusqlite::Result<usize> {
+    pub fn upsert_candles(&self, candles: &[Candle], resolution_ms: i64, watermark_end_ms: i64, retrieved_at_ms: i64) -> rusqlite::Result<usize> {
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let mut changed = 0;
@@ -84,14 +84,20 @@ impl EventStore {
                 params![candle.pair,candle.resolution_ms,candle.bucket_start_ms,candle.open,candle.high,candle.low,candle.close,candle.base_volume_xlm,candle.quote_volume_usdc,candle.trade_count,candle.source,retrieved_at_ms],
             )?;
         }
-        if let Some(last) = candles.iter().map(|c| c.bucket_start_ms).max() {
-            tx.execute(
-                "INSERT INTO market_watermarks(pair,resolution_ms,last_bucket_start_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET last_bucket_start_ms=MAX(last_bucket_start_ms,excluded.last_bucket_start_ms),updated_at_ms=excluded.updated_at_ms",
-                params![candles[0].resolution_ms,last,retrieved_at_ms],
-            )?;
-        }
+        tx.execute(
+            "INSERT INTO market_watermarks(pair,resolution_ms,last_bucket_start_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET last_bucket_start_ms=MAX(last_bucket_start_ms,excluded.last_bucket_start_ms),updated_at_ms=excluded.updated_at_ms",
+            params![resolution_ms,watermark_end_ms,retrieved_at_ms],
+        )?;
         tx.commit()?;
         Ok(changed)
+    }
+
+    pub fn candle_watermark(&self, resolution_ms: i64) -> rusqlite::Result<Option<i64>> {
+        let db = self.connect()?;
+        db.query_row(
+            "SELECT last_bucket_start_ms FROM market_watermarks WHERE pair='XLM/USDC' AND resolution_ms=?1",
+            [resolution_ms], |r| r.get(0)
+        ).optional()
     }
 
     pub fn recent_candles(&self, resolution_ms: i64, start_ms: i64, end_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {

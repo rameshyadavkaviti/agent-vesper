@@ -129,6 +129,34 @@ impl EventStore {
 mod tests {
     use super::*;
     #[test]
+    fn candle_upsert_is_idempotent_and_watermark_is_monotonic() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("candles.db"));
+        store.initialize().unwrap();
+        let candle = Candle {
+            pair: "XLM/USDC", resolution_ms: 60_000, bucket_start_ms: 120_000,
+            open: 1.0, high: 1.1, low: 0.9, close: 1.05,
+            base_volume_xlm: 100.0, quote_volume_usdc: 105.0,
+            trade_count: 4, source: "stellar_horizon_trade_aggregations",
+        };
+        assert_eq!(store.upsert_candles(&[candle.clone()], 60_000, 180_000, 200_000).unwrap(), 1);
+        assert_eq!(store.upsert_candles(&[candle], 60_000, 150_000, 210_000).unwrap(), 1);
+        assert_eq!(store.candle_watermark(60_000).unwrap(), Some(180_000));
+        let rows = store.recent_candles(60_000, 0, 300_000, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].close, 1.05);
+    }
+
+    #[test]
+    fn empty_candle_window_still_advances_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("empty.db"));
+        store.initialize().unwrap();
+        assert_eq!(store.upsert_candles(&[], 300_000, 900_000, 1_000_000).unwrap(), 0);
+        assert_eq!(store.candle_watermark(300_000).unwrap(), Some(900_000));
+    }
+
+    #[test]
     fn sqlite_event_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let store = EventStore::new(dir.path().join("test.db"));

@@ -249,7 +249,7 @@ mod tests {
             base_volume_xlm: 100.0, quote_volume_usdc: 105.0,
             trade_count: 4, source: "stellar_horizon_trade_aggregations",
         };
-        assert_eq!(store.upsert_candles(&[candle.clone()], 60_000, 180_000, 200_000).unwrap(), 1);
+        assert_eq!(store.upsert_candles(std::slice::from_ref(&candle), 60_000, 180_000, 200_000).unwrap(), 1);
         assert_eq!(store.upsert_candles(&[candle], 60_000, 150_000, 210_000).unwrap(), 1);
         assert_eq!(store.candle_watermark(60_000).unwrap(), Some(180_000));
         let rows = store.recent_candles(60_000, 0, 300_000, 10).unwrap();

@@ -104,6 +104,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_operations","name":"Incremental global Stellar operations scanner","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_liquidity_pools","name":"Paginated Stellar liquidity pool scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_read","name":"Stellar account observation by public key","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"portfolio_observation","name":"XLM/USDC valued wallet subset and concentration","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -451,6 +452,35 @@ async fn evidence(
     Ok(Json(json!({"evidence":rows,"returned":returned,"total":count,"limit":q.limit})))
 }
 
+async fn scan_stellar_liquidity_pools(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let limit = q.limit.unwrap_or(200);
+    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let cursor = tokio::task::spawn_blocking(move || store.liquidity_pool_scan_cursor())
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "liquidity pool cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let page = s.market.liquidity_pool_page(cursor.as_deref(), limit).await.map_err(|error| {
+        tracing::warn!(%error, "Stellar liquidity pool page retrieval failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let store = s.store.clone();
+    let pools = page.pools.clone();
+    let next_cursor = page.next_cursor.clone();
+    let persisted = tokio::task::spawn_blocking(move || store.persist_liquidity_pool_page(&pools, next_cursor.as_deref(), page.has_more, scanned_at))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "liquidity pool evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({
+        "stream":"stellar_liquidity_pools","received":page.pools.len(),"upserted":persisted,
+        "has_more":page.has_more,"next_cursor":page.next_cursor,
+        "next_action":"Call again to continue; after the last page, a later call starts a fresh catalogue pass.",
+        "authority":"read_only"
+    })))
+}
+
 async fn scan_stellar_operations(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -614,6 +644,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/stellar/operations/scan", get(scan_stellar_operations))
+        .route("/v1/stellar/liquidity-pools/scan", get(scan_stellar_liquidity_pools))
         .route("/v1/evidence", get(evidence))
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))

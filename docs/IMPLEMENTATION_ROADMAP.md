@@ -80,6 +80,7 @@ The first release is complete only when read-only intelligence, durable evidence
 - Acceptance: no strategy is eligible for live execution without passing minimum sample, drawdown, and robustness gates fixed before evaluation.
 
 ### Stage 7 — Risk and portfolio control
+- [x] Add provisional fail-closed hypothetical checks for order notional, aggregate exposure, daily loss, drawdown, spread, slippage, data freshness, and kill switch.
 - Define max position, max notional, per-trade risk, daily loss, drawdown, concentration, liquidity, and exposure limits.
 - Include fee, slippage, spread, network fee, sequence number, trustline, reserve, and issuer risks.
 - Add a global kill switch and fail-safe behavior on stale data, API errors, clock anomalies, or uncertain transaction outcomes.

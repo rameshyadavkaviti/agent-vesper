@@ -463,3 +463,24 @@ impl MarketFeatures {
         })
     }
 }
+#[cfg(test)]
+mod feature_tests {
+    use super::*;
+    #[test]
+    fn derives_return_volatility_and_drawdown_from_ordered_candles() {
+        let resolution = CandleResolution::parse("1h").unwrap();
+        let candle = |time, close| Candle {
+            pair: "XLM/USDC", resolution_ms: resolution.millis, bucket_start_ms: time,
+            open: close, high: close * 1.01, low: close * 0.99, close,
+            base_volume_xlm: 10.0, quote_volume_usdc: close * 10.0,
+            trade_count: 2, source: "stellar_horizon_trade_aggregations",
+        };
+        let rows = vec![candle(1_000, 10.0), candle(2_000, 12.0), candle(3_000, 9.0)];
+        let features = MarketFeatures::derive(&rows, resolution, 4_000).unwrap();
+        assert_eq!(features.observations, 3);
+        assert!((features.cumulative_return_pct + 10.0).abs() < 1e-9);
+        assert!((features.max_drawdown_pct - 25.0).abs() < 1e-9);
+        assert!(features.realized_volatility_pct > 0.0);
+        assert_eq!(features.trade_count, 6);
+    }
+}

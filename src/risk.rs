@@ -85,6 +85,24 @@ impl RiskPolicy {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct StrategyGate {
+    pub eligible_for_live_review: bool,
+    pub live_execution_enabled: bool,
+    pub blockers: Vec<&'static str>,
+}
+
+pub fn assess_paper_strategy(report: &crate::strategy::BacktestReport) -> StrategyGate {
+    let mut blockers = Vec::new();
+    if report.closed_trades < 30 { blockers.push("insufficient_closed_trade_sample"); }
+    if report.max_drawdown_pct > RiskPolicy::default().max_drawdown_pct { blockers.push("maximum_drawdown_threshold_exceeded"); }
+    if report.return_pct <= 0.0 { blockers.push("non_positive_net_return"); }
+    if report.open_position { blockers.push("open_position_not_closed"); }
+    blockers.push("walk_forward_and_out_of_sample_validation_not_implemented");
+    blockers.push("live_execution_and_signer_security_review_not_implemented");
+    StrategyGate { eligible_for_live_review: blockers.is_empty(), live_execution_enabled: false, blockers }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,20 +148,3 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct StrategyGate {
-    pub eligible_for_live_review: bool,
-    pub live_execution_enabled: bool,
-    pub blockers: Vec<&'static str>,
-}
-
-pub fn assess_paper_strategy(report: &crate::strategy::BacktestReport) -> StrategyGate {
-    let mut blockers = Vec::new();
-    if report.closed_trades < 30 { blockers.push("insufficient_closed_trade_sample"); }
-    if report.max_drawdown_pct > RiskPolicy::default().max_drawdown_pct { blockers.push("maximum_drawdown_threshold_exceeded"); }
-    if report.return_pct <= 0.0 { blockers.push("non_positive_net_return"); }
-    if report.open_position { blockers.push("open_position_not_closed"); }
-    blockers.push("walk_forward_and_out_of_sample_validation_not_implemented");
-    blockers.push("live_execution_and_signer_security_review_not_implemented");
-    StrategyGate { eligible_for_live_review: blockers.is_empty(), live_execution_enabled: false, blockers }
-}

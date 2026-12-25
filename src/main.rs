@@ -205,6 +205,8 @@ async fn portfolio_observe(
     let xlm_value = xlm_balance * mid;
     let usdc_value = usdc_balance;
     let valued_total = xlm_value + usdc_value;
+    if !xlm_value.is_finite() || !valued_total.is_finite() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let valuation_coverage = if unpriced_assets.is_empty() { "complete_for_reported_balances" } else { "partial" };
     let xlm_weight_pct = if valued_total > 0.0 { xlm_value / valued_total * 100.0 } else { 0.0 };
     let mut warnings = Vec::new();
     if !unpriced_assets.is_empty() { warnings.push("Portfolio valuation is partial because non-XLM/USDC assets are not priced."); }
@@ -220,7 +222,7 @@ async fn portfolio_observe(
         "usdc_selling_liabilities":usdc_selling_liabilities,
         "usdc_unencumbered":(usdc_balance-usdc_selling_liabilities).max(0.0),
         "valued_subset_total_usdc":valued_total,"xlm_weight_pct_of_valued_subset":xlm_weight_pct,
-        "unpriced_assets":unpriced_assets,"valuation_coverage":if unpriced_assets.is_empty(){"complete_for_reported_balances"}else{"partial"},
+        "unpriced_assets":unpriced_assets,"valuation_coverage":valuation_coverage,
         "market_ledger":market.latest_ledger,"account_ledger":account.last_modified_ledger,
         "retrieved_at_unix_ms":retrieved_at,"warnings":warnings,"authority":"read_only_no_signing"
     });

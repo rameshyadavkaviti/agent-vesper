@@ -156,7 +156,14 @@ async fn market_candles(
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
     let end = q.end_time.unwrap_or(now);
-    let start = q.start_time.unwrap_or(end.saturating_sub(resolution.max_window_ms));
+    let explicit_start = q.start_time;
+    let store_for_checkpoint = s.store.clone();
+    let watermark = tokio::task::spawn_blocking(move || store_for_checkpoint.candle_watermark(resolution.millis))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "candle watermark query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let start = explicit_start.unwrap_or_else(|| watermark
+        .map(|w| w.saturating_sub(2 * resolution.millis))
+        .unwrap_or_else(|| end.saturating_sub(resolution.max_window_ms)));
     if start < 0 || end <= start || end - start > resolution.max_window_ms {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -167,7 +174,7 @@ async fn market_candles(
     let retrieved_at = now;
     let store = s.store.clone();
     let persisted = candles.clone();
-    let stored = tokio::task::spawn_blocking(move || store.upsert_candles(&persisted, retrieved_at))
+    let stored = tokio::task::spawn_blocking(move || store.upsert_candles(&persisted, resolution.millis, end, retrieved_at))
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(|error| { tracing::error!(%error, "candle persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
     let store = s.store.clone();
@@ -177,7 +184,7 @@ async fn market_candles(
     Ok(Json(json!({
         "pair":"XLM/USDC","resolution":resolution.name,"resolution_ms":resolution.millis,
         "start_time":start,"end_time":end,"received":candles.len(),"upserted":stored,
-        "returned":rows.len(),"candles":rows,
+        "returned":rows.len(),"watermark_end_time":end,"incremental_default":explicit_start.is_none(),"candles":rows,
         "limitations":["Only trade-bearing intervals are returned; missing intervals are not synthesized as zero-volume candles.","Public SDF Horizon history may be limited to approximately one year."]
     })))
 }

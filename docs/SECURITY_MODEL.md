@@ -47,3 +47,8 @@ The signer must reconstruct or decode the transaction and compare every field ag
 ## Activation gate
 
 Adding a wallet secret is not sufficient to activate an autonomous trading agent. The system must first pass paper-trading evaluation, policy adversarial tests, signer isolation review, testnet end-to-end tests, recovery drills, and explicit operator activation. Live execution remains disabled by default.
+
+
+## Isolated signer implementation contract
+
+The proposed signer process, secret boundary, transaction envelope, validation rules, and release gates are specified in docs/SIGNER_ARCHITECTURE.md. The signer is not implemented. The analysis runtime must never read the signing secret, and signing remains disabled until Testnet and adversarial validation are complete.

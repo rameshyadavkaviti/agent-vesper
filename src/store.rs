@@ -93,6 +93,11 @@ impl EventStore {
     }
 
 
+    pub fn liquidity_pool_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='liquidity_pools'", [], |r| r.get::<_, String>(0)).optional()
+    }
+
     pub fn operation_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
         let db = self.connect()?;
         db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='operations'", [], |r| r.get::<_, String>(0)).optional()

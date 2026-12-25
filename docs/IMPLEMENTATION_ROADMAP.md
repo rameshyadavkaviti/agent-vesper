@@ -73,6 +73,7 @@ The first release is complete only when read-only intelligence, durable evidence
 ### Stage 6 — Strategy lab and paper trading
 - [x] Add a versioned 5/20 SMA long-only paper backtest with next-candle execution, explicit fee/slippage assumptions, and realized/unrealized P&L separation.
 - [x] Add a strategy gate that blocks live review without sufficient sample size, drawdown compliance, out-of-sample validation, and signer review.
+- [x] Add three-fold chronological walk-forward evaluation with per-fold metrics and an explicit live-review blocker.
 - Define strategies as versioned, deterministic rules or models.
 - Backtest with realistic fees, spreads, slippage, liquidity constraints, and no look-ahead bias.
 - Use walk-forward and out-of-sample evaluation; record parameter provenance.

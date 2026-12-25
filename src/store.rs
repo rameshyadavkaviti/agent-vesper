@@ -278,6 +278,32 @@ impl EventStore {
         rows.collect()
     }
 
+    pub fn evidence_ids_exist(&self, ids: &[i64]) -> rusqlite::Result<bool> {
+        let db = self.connect()?;
+        for id in ids {
+            let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM evidence WHERE id=?1)", [id], |r| r.get(0))?;
+            if !exists { return Ok(false); }
+        }
+        Ok(true)
+    }
+
+    pub fn record_evidence_once(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<bool> {
+        let encoded = serde_json::to_string(payload)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES(?1,?2,?3,?4,?5,'1.0',?6,NULL)",
+            params![kind,source,source_key,event_time_ms,ingested_at_ms,encoded],
+        )? == 1;
+        tx.execute(
+            "DELETE FROM evidence WHERE kind=?1 AND id NOT IN (SELECT id FROM evidence WHERE kind=?1 ORDER BY id DESC LIMIT 5000)",
+            [kind],
+        )?;
+        tx.commit()?;
+        Ok(inserted)
+    }
+
     pub fn record_evidence(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<()> {
         let encoded = serde_json::to_string(payload)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;

@@ -77,7 +77,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue"],
         "capabilities_disabled":["research","wallet_read","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
@@ -92,7 +92,9 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"audit_log","name":"Append-only operational event log","enabled":true,"stage":"operational","authority":"internal-write"},
             {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
             {"id":"market_data","name":"XLM/USDC Stellar order-book snapshot","enabled":true,"stage":"implemented","authority":"read-only"},
-            {"id":"stellar_read","name":"Stellar Horizon public order-book read","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_read","name":"Wallet/account observation","enabled":false,"stage":"planned","authority":"read-only"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
@@ -146,6 +148,44 @@ struct CandleQuery {
     limit: u32,
 }
 fn default_candle_limit() -> u32 { 2000 }
+
+#[derive(Deserialize)]
+struct AssetScanQuery { limit: Option<u32> }
+
+async fn scan_stellar_assets(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let limit = q.limit.unwrap_or(200);
+    if !(1..=200).contains(&limit) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let cursor = tokio::task::spawn_blocking(move || store.asset_scan_cursor())
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "asset scan cursor query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let page = s.market.asset_page(cursor.as_deref(), limit).await.map_err(|error| {
+        tracing::warn!(%error, "Stellar asset catalogue page retrieval failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let scanned_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let store = s.store.clone();
+    let assets = page.assets.clone();
+    let next_cursor = page.next_cursor.clone();
+    let persisted = tokio::task::spawn_blocking(move || store.persist_asset_page(&assets, next_cursor.as_deref(), scanned_at))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "Stellar asset page persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let store = s.store.clone();
+    let total = tokio::task::spawn_blocking(move || store.asset_count())
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "Stellar asset count failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({
+        "stream":"stellar_assets","network":"mainnet","received":page.assets.len(),
+        "upserted":persisted,"catalogue_total":total,"has_more":page.has_more,
+        "next_cursor":page.next_cursor,
+        "next_action":"Call this endpoint again to resume from the saved cursor.",
+        "authority":"read_only"
+    })))
+}
 
 async fn market_candles(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<CandleQuery>
@@ -231,6 +271,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
+        .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

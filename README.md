@@ -13,7 +13,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - Async HTTP service with strict request validation.
 - Bearer-token authentication for private routes; missing token fails closed.
 - SQLite event persistence on the persistent data volume; DB work runs off async request workers.
-- Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.
+- Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.\n- Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.
 - Structured logs and explicit capability/authority reporting.
 - No wallet keys, seed phrases, signing, trading, or external financial side effects.
 
@@ -24,7 +24,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/identity` | Bearer token |
 | GET | `/v1/status` | Bearer token |
 | GET | `/v1/capabilities` | Bearer token |
-| GET | `/v1/market/xlm-usdc` | Bearer token |
+| GET | `/v1/market/xlm-usdc` | Bearer token |\n| GET | `/v1/market/xlm-usdc/candles?resolution=1h` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 
@@ -38,7 +38,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 - `STELLAR_HORIZON_URL` (default `https://horizon.stellar.org`; preferred)
 - `VESPER_HORIZON_URL` (deprecated compatibility fallback)
 - `VESPER_SERVICE_NAME` (default `VESPER`)
-- `RUST_LOG` (default `info`)
+- `RUST_LOG` (default `info`)\n\nCandle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 7d (1m), 30d (5m), 90d (15m), and 365d (1h/1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
 
 ## Development
 Requires stable Rust.

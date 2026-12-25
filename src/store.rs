@@ -1,5 +1,5 @@
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::Serialize;\nuse crate::market::Candle;
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
@@ -36,7 +36,7 @@ impl EventStore {
                 outcome TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             );
-            CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);"
+            CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);\n            CREATE TABLE IF NOT EXISTS market_candles (\n                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, bucket_start_ms INTEGER NOT NULL,\n                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,\n                base_volume_xlm REAL NOT NULL, quote_volume_usdc REAL NOT NULL, trade_count INTEGER NOT NULL,\n                source TEXT NOT NULL, retrieved_at_ms INTEGER NOT NULL,\n                PRIMARY KEY(pair,resolution_ms,bucket_start_ms)\n            );\n            CREATE INDEX IF NOT EXISTS idx_market_candles_time ON market_candles(pair,resolution_ms,bucket_start_ms DESC);\n            CREATE TABLE IF NOT EXISTS market_watermarks (\n                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, last_bucket_start_ms INTEGER NOT NULL,\n                updated_at_ms INTEGER NOT NULL, PRIMARY KEY(pair,resolution_ms)\n            );"
         )
     }
 
@@ -60,7 +60,39 @@ impl EventStore {
         Ok(event)
     }
 
-    pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Event>> {
+
+    pub fn upsert_candles(&self, candles: &[Candle], retrieved_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for candle in candles {
+            changed += tx.execute(
+                "INSERT INTO market_candles(pair,resolution_ms,bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count,source,retrieved_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(pair,resolution_ms,bucket_start_ms) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,base_volume_xlm=excluded.base_volume_xlm,quote_volume_usdc=excluded.quote_volume_usdc,trade_count=excluded.trade_count,source=excluded.source,retrieved_at_ms=excluded.retrieved_at_ms",
+                params![candle.pair,candle.resolution_ms,candle.bucket_start_ms,candle.open,candle.high,candle.low,candle.close,candle.base_volume_xlm,candle.quote_volume_usdc,candle.trade_count,candle.source,retrieved_at_ms],
+            )?;
+        }
+        if let Some(last) = candles.iter().map(|c| c.bucket_start_ms).max() {
+            tx.execute(
+                "INSERT INTO market_watermarks(pair,resolution_ms,last_bucket_start_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET last_bucket_start_ms=MAX(last_bucket_start_ms,excluded.last_bucket_start_ms),updated_at_ms=excluded.updated_at_ms",
+                params![candles[0].resolution_ms,last,retrieved_at_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    pub fn recent_candles(&self, resolution_ms: i64, start_ms: i64, end_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 AND bucket_start_ms>=?2 AND bucket_start_ms<?3 ORDER BY bucket_start_ms ASC LIMIT ?4")?;
+        let rows = stmt.query_map(params![resolution_ms,start_ms,end_ms,limit], |r| Ok(Candle {
+            pair: "XLM/USDC", resolution_ms, bucket_start_ms:r.get(0)?,
+            open:r.get(1)?, high:r.get(2)?, low:r.get(3)?, close:r.get(4)?,
+            base_volume_xlm:r.get(5)?, quote_volume_usdc:r.get(6)?, trade_count:r.get(7)?,
+            source: "stellar_horizon_trade_aggregations",
+        }))?;
+        rows.collect()
+    }
+\n    pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Event>> {
         let db = self.connect()?;
         let mut stmt = db.prepare(
             "SELECT id,event_type,summary,source,outcome,created_at FROM events ORDER BY id DESC LIMIT ?1"

@@ -55,7 +55,7 @@ impl EventStore {
                 PRIMARY KEY(asset_type,asset_code,asset_issuer)
             );
             CREATE TABLE IF NOT EXISTS stellar_scan_state (
-                stream TEXT PRIMARY KEY, cursor TEXT, updated_at_ms INTEGER NOT NULL
+                stream TEXT PRIMARY KEY, cursor TEXT NOT NULL, updated_at_ms INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS market_watermarks (
                 pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, watermark_end_ms INTEGER NOT NULL,
@@ -87,7 +87,7 @@ impl EventStore {
 
     pub fn asset_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
         let db = self.connect()?;
-        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='assets'", [], |r| r.get(0)).optional()
+        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='assets'", [], |r| r.get::<_, String>(0)).optional()
     }
 
     pub fn persist_asset_page(&self, assets: &[StellarAsset], next_cursor: Option<&str>, scanned_at_ms: i64) -> rusqlite::Result<usize> {

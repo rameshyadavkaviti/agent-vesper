@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use crate::market::Candle;
+use crate::market::{Candle, StellarAsset};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
@@ -46,6 +46,17 @@ impl EventStore {
                 PRIMARY KEY(pair,resolution_ms,bucket_start_ms)
             );
             CREATE INDEX IF NOT EXISTS idx_market_candles_time ON market_candles(pair,resolution_ms,bucket_start_ms DESC);
+            CREATE TABLE IF NOT EXISTS stellar_assets (
+                asset_type TEXT NOT NULL, asset_code TEXT NOT NULL, asset_issuer TEXT NOT NULL,
+                paging_token TEXT NOT NULL UNIQUE, num_claimable_balances INTEGER NOT NULL,
+                num_contracts INTEGER NOT NULL, num_liquidity_pools INTEGER NOT NULL,
+                accounts_json TEXT NOT NULL, balances_json TEXT NOT NULL, flags_json TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(asset_type,asset_code,asset_issuer)
+            );
+            CREATE TABLE IF NOT EXISTS stellar_scan_state (
+                stream TEXT PRIMARY KEY, cursor TEXT, updated_at_ms INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS market_watermarks (
                 pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, watermark_end_ms INTEGER NOT NULL,
                 updated_at_ms INTEGER NOT NULL, PRIMARY KEY(pair,resolution_ms)
@@ -73,6 +84,36 @@ impl EventStore {
         Ok(event)
     }
 
+
+    pub fn asset_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='assets'", [], |r| r.get(0)).optional()
+    }
+
+    pub fn persist_asset_page(&self, assets: &[StellarAsset], next_cursor: Option<&str>, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for asset in assets {
+            changed += tx.execute(
+                "INSERT INTO stellar_assets(asset_type,asset_code,asset_issuer,paging_token,num_claimable_balances,num_contracts,num_liquidity_pools,accounts_json,balances_json,flags_json,updated_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(asset_type,asset_code,asset_issuer) DO UPDATE SET paging_token=excluded.paging_token,num_claimable_balances=excluded.num_claimable_balances,num_contracts=excluded.num_contracts,num_liquidity_pools=excluded.num_liquidity_pools,accounts_json=excluded.accounts_json,balances_json=excluded.balances_json,flags_json=excluded.flags_json,updated_at_ms=excluded.updated_at_ms",
+                params![asset.asset_type,asset.asset_code,asset.asset_issuer,asset.paging_token,asset.num_claimable_balances,asset.num_contracts,asset.num_liquidity_pools,asset.accounts.to_string(),asset.balances.to_string(),asset.flags.to_string(),scanned_at_ms],
+            )?;
+        }
+        if let Some(cursor) = next_cursor {
+            tx.execute(
+                "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('assets',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+                params![cursor,scanned_at_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    pub fn asset_count(&self) -> rusqlite::Result<u64> {
+        let db = self.connect()?;
+        db.query_row("SELECT COUNT(*) FROM stellar_assets", [], |r| r.get(0))
+    }
 
     pub fn upsert_candles(&self, candles: &[Candle], resolution_ms: i64, watermark_end_ms: i64, retrieved_at_ms: i64) -> rusqlite::Result<usize> {
         let mut db = self.connect()?;

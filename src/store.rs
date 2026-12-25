@@ -229,6 +229,10 @@ mod tests {
         let rows = store.recent_candles(60_000, 0, 300_000, 10).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].close, 1.05);
+        assert_eq!(store.evidence_count().unwrap(), 1);
+        let evidence = store.recent_evidence(10).unwrap();
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0]["kind"], "market.candle");
     }
 
     #[test]

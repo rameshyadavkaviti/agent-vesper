@@ -297,15 +297,6 @@ impl EventStore {
         Ok(has_portfolio && has_market)
     }
 
-    pub fn evidence_ids_exist(&self, ids: &[i64]) -> rusqlite::Result<bool> {
-        let db = self.connect()?;
-        for id in ids {
-            let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM evidence WHERE id=?1)", [id], |r| r.get(0))?;
-            if !exists { return Ok(false); }
-        }
-        Ok(true)
-    }
-
     pub fn record_evidence_once(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<bool> {
         let encoded = serde_json::to_string(payload)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;

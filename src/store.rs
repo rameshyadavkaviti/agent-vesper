@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use crate::market::{Candle, StellarAsset, StellarOperation};
+use crate::market::{Candle, StellarAsset, StellarOperation, StellarLiquidityPool};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
@@ -105,6 +105,31 @@ impl EventStore {
             params![stream,cursor,scanned_at_ms],
         )?;
         Ok(())
+    }
+
+    pub fn persist_liquidity_pool_page(&self, pools: &[StellarLiquidityPool], next_cursor: Option<&str>, has_more: bool, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for pool in pools {
+            let payload = serde_json::to_string(pool)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            changed += tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.liquidity_pool','stellar_horizon_liquidity_pools',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![pool.pool_id,scanned_at_ms,payload],
+            )?;
+        }
+        if has_more {
+            let cursor = next_cursor.ok_or(rusqlite::Error::InvalidQuery)?;
+            tx.execute(
+                "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('liquidity_pools',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+                params![cursor,scanned_at_ms],
+            )?;
+        } else {
+            tx.execute("DELETE FROM stellar_scan_state WHERE stream='liquidity_pools'", [])?;
+        }
+        tx.commit()?;
+        Ok(changed)
     }
 
     pub fn persist_operation_page(&self, records: &[StellarOperation], next_cursor: Option<&str>, scanned_at_ms: i64) -> rusqlite::Result<usize> {

@@ -124,6 +124,7 @@ impl EventStore {
                 params![format!("{}:{}",pool.pool_id,pool.last_modified_ledger.unwrap_or(0)),scanned_at_ms,payload],
             )?;
         }
+        tx.execute("DELETE FROM evidence WHERE kind='stellar.liquidity_pool' AND id NOT IN (SELECT id FROM evidence WHERE kind='stellar.liquidity_pool' ORDER BY id DESC LIMIT 20000)", [])?;
         if has_more {
             let cursor = next_cursor.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.execute(
@@ -151,6 +152,7 @@ impl EventStore {
                 params![record.paging_token,scanned_at_ms,encoded],
             )?;
         }
+        tx.execute("DELETE FROM evidence WHERE kind='stellar.operation' AND id NOT IN (SELECT id FROM evidence WHERE kind='stellar.operation' ORDER BY id DESC LIMIT 50000)", [])?;
         if let Some(cursor) = next_cursor {
             tx.execute(
                 "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('operations',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
@@ -182,6 +184,7 @@ impl EventStore {
                 params![format!("{}:{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer,scanned_at_ms.div_euclid(86_400_000)),scanned_at_ms,payload],
             )?;
         }
+        tx.execute("DELETE FROM evidence WHERE kind='stellar.asset' AND id NOT IN (SELECT id FROM evidence WHERE kind='stellar.asset' ORDER BY id DESC LIMIT 20000)", [])?;
         if has_more {
             let cursor = next_cursor.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.execute(
@@ -239,6 +242,14 @@ impl EventStore {
                 params![format!("{}:{}:{}",candle.pair,candle.resolution_ms,candle.bucket_start_ms),candle.bucket_start_ms,retrieved_at_ms,payload],
             )?;
         }
+        tx.execute(
+            "DELETE FROM market_candles WHERE rowid IN (SELECT rowid FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 ORDER BY bucket_start_ms DESC LIMIT -1 OFFSET 20000)",
+            [resolution_ms],
+        )?;
+        tx.execute(
+            "DELETE FROM evidence WHERE kind='market.candle' AND id NOT IN (SELECT id FROM evidence WHERE kind='market.candle' ORDER BY id DESC LIMIT 100000)",
+            [],
+        )?;
         tx.execute(
             "INSERT INTO market_watermarks(pair,resolution_ms,watermark_end_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET watermark_end_ms=MAX(watermark_end_ms,excluded.watermark_end_ms),updated_at_ms=excluded.updated_at_ms",
             params![resolution_ms,watermark_end_ms,retrieved_at_ms],

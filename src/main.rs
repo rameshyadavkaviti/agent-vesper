@@ -2,6 +2,7 @@ mod market;
 mod store;
 mod strategy;
 mod risk;
+mod tx_policy;
 
 use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode, header}, routing::{get, post}, Json, Router};
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ use subtle::ConstantTimeEq;
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use store::EventStore;
 use risk::{RiskInput, RiskPolicy};
+use tx_policy::{TransactionIntent, validate_intent};
 
 #[derive(Clone)]
 struct AppState {
@@ -80,7 +82,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation"],
         "capabilities_disabled":["research","wallet_signing","trade_execution","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
@@ -108,6 +110,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_read","name":"Stellar account observation by public key","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"portfolio_observation","name":"XLM/USDC valued wallet subset and concentration","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"transaction_intent_validation","name":"XLM/USDC transaction intent validation","enabled":true,"stage":"implemented","authority":"validation-only-no-signing"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"skill_ingestion","name":"GitHub skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-write-after-validation"},
@@ -173,6 +176,44 @@ struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
 
 #[derive(Deserialize)]
 struct BacktestQuery { resolution: Option<String>, lookback: Option<u32> }
+
+async fn validate_transaction_intent(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Json(intent): Json<TransactionIntent>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let expected_source = env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let market = s.market.xlm_usdc().await.map_err(|error| {
+        tracing::warn!(%error, "intent validation market snapshot failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let mut validation = validate_intent(&intent, &expected_source, mid, now, &RiskPolicy::default());
+    let store = s.store.clone();
+    let evidence_ids = intent.evidence_ids.clone();
+    let evidence_ok = tokio::task::spawn_blocking(move || store.evidence_ids_exist(&evidence_ids))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "intent evidence reference check failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    if !evidence_ok {
+        validation.valid_for_signer_review = false;
+        validation.violations.push("unknown_evidence_id");
+    }
+    let source_key = intent.intent_id.clone();
+    let payload = json!({
+        "intent":intent,"validation":validation,"signer_status":"not_implemented",
+        "can_sign":false,"can_submit":false,
+        "warning":"A valid intent is only eligible for future signer review; this endpoint never signs or submits transactions."
+    });
+    let store = s.store.clone();
+    let saved = payload.clone();
+    let inserted = tokio::task::spawn_blocking(move || store.record_evidence_once(
+        "transaction.intent_validation", "vesper_transaction_policy", &source_key,
+        Some(now), now, &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "intent validation evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    if !inserted { return Err(StatusCode::CONFLICT); }
+    Ok(Json(payload))
+}
 
 async fn portfolio_observe(
     State(s): State<Arc<AppState>>, h: HeaderMap
@@ -652,6 +693,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/strategies/walk-forward", get(walk_forward_backtest))
         .route("/v1/wallet/observe", get(wallet_observe))
         .route("/v1/portfolio/observe", get(portfolio_observe))
+        .route("/v1/transactions/intent/validate", post(validate_transaction_intent))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))

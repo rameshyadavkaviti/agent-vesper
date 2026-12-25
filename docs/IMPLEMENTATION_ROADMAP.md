@@ -71,6 +71,7 @@ The first release is complete only when read-only intelligence, durable evidence
 - Acceptance: analysis output includes evidence, uncertainty, invalidation conditions, and freshness.
 
 ### Stage 6 — Strategy lab and paper trading
+- [x] Add a versioned 5/20 SMA long-only paper backtest with next-candle execution, explicit fee/slippage assumptions, and realized/unrealized P&L separation.
 - Define strategies as versioned, deterministic rules or models.
 - Backtest with realistic fees, spreads, slippage, liquidity constraints, and no look-ahead bias.
 - Use walk-forward and out-of-sample evaluation; record parameter provenance.

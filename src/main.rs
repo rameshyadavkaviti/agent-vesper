@@ -158,7 +158,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&data_dir)?;
     let store = EventStore::new(std::path::PathBuf::from(data_dir).join("vesper.sqlite3"));
     store.initialize()?;
-    let horizon_url = env::var("VESPER_HORIZON_URL").unwrap_or_else(|_| "https://horizon.stellar.org".into());
+    let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
+    if !network.eq_ignore_ascii_case("mainnet") {
+        return Err(format!("Unsupported STELLAR_NETWORK={network}; this runtime is configured for mainnet only").into());
+    }
+    let horizon_url = env::var("STELLAR_HORIZON_URL")
+        .or_else(|_| env::var("VESPER_HORIZON_URL"))
+        .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
     let token = env::var("VESPER_API_TOKEN").ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     let state = Arc::new(AppState {

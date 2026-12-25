@@ -484,3 +484,105 @@ mod feature_tests {
         assert_eq!(features.trade_count, 6);
     }
 }
+
+#[derive(Debug, Deserialize)]
+struct HorizonAccount {
+    id: String,
+    sequence: String,
+    #[serde(default)]
+    subentry_count: u32,
+    #[serde(default)]
+    balances: Vec<HorizonBalance>,
+    #[serde(default)]
+    last_modified_ledger: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HorizonBalance {
+    asset_type: String,
+    balance: String,
+    #[serde(default)]
+    buying_liabilities: String,
+    #[serde(default)]
+    selling_liabilities: String,
+    #[serde(default)]
+    asset_code: Option<String>,
+    #[serde(default)]
+    asset_issuer: Option<String>,
+    #[serde(default)]
+    is_authorized: Option<bool>,
+    #[serde(default)]
+    is_authorized_to_maintain_liabilities: Option<bool>,
+    #[serde(default)]
+    is_clawback_enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WalletBalance {
+    pub asset_type: String,
+    pub asset_code: Option<String>,
+    pub asset_issuer: Option<String>,
+    pub balance: String,
+    pub buying_liabilities: String,
+    pub selling_liabilities: String,
+    pub is_authorized: Option<bool>,
+    pub is_authorized_to_maintain_liabilities: Option<bool>,
+    pub is_clawback_enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WalletSnapshot {
+    pub account_id: String,
+    pub sequence: String,
+    pub subentry_count: u32,
+    pub last_modified_ledger: Option<u32>,
+    pub balances: Vec<WalletBalance>,
+    pub retrieved_at_unix_ms: u128,
+    pub network: &'static str,
+    pub authority: &'static str,
+}
+
+impl MarketClient {
+    pub async fn account_snapshot(&self, account_id: &str) -> Result<WalletSnapshot, String> {
+        if account_id.len() != 56 || !account_id.starts_with('G')
+            || !account_id.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
+            return Err("Invalid Stellar public account ID".into());
+        }
+        let url = format!("{}/accounts/{}", self.horizon_url, account_id);
+        let response = self.http.get(&url).send().await
+            .map_err(|e| format!("Horizon account request: {e}"))?
+            .error_for_status().map_err(|e| format!("Horizon account HTTP status: {e}"))?;
+        let account: HorizonAccount = response.json().await
+            .map_err(|e| format!("Horizon account JSON: {e}"))?;
+        if account.id != account_id {
+            return Err("Horizon account response ID mismatch".into());
+        }
+        let mut balances = Vec::with_capacity(account.balances.len());
+        for balance in account.balances {
+            let amount = balance.balance.parse::<f64>().map_err(|e| format!("Invalid account balance: {e}"))?;
+            let buying = balance.buying_liabilities.parse::<f64>().map_err(|e| format!("Invalid buying liabilities: {e}"))?;
+            let selling = balance.selling_liabilities.parse::<f64>().map_err(|e| format!("Invalid selling liabilities: {e}"))?;
+            if !amount.is_finite() || amount < 0.0 || !buying.is_finite() || buying < 0.0
+                || !selling.is_finite() || selling < 0.0 {
+                return Err("Invalid account balance or liabilities".into());
+            }
+            balances.push(WalletBalance {
+                asset_type: balance.asset_type, asset_code: balance.asset_code,
+                asset_issuer: balance.asset_issuer, balance: balance.balance,
+                buying_liabilities: balance.buying_liabilities,
+                selling_liabilities: balance.selling_liabilities,
+                is_authorized: balance.is_authorized,
+                is_authorized_to_maintain_liabilities: balance.is_authorized_to_maintain_liabilities,
+                is_clawback_enabled: balance.is_clawback_enabled,
+            });
+        }
+        let retrieved_at_unix_ms = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map_err(|e| format!("System clock: {e}"))?.as_millis();
+        Ok(WalletSnapshot {
+            account_id: account.id, sequence: account.sequence,
+            subentry_count: account.subentry_count, last_modified_ledger: account.last_modified_ledger,
+            balances, retrieved_at_unix_ms, network: "stellar-mainnet",
+            authority: "public_read_only_no_signing",
+        })
+    }
+}

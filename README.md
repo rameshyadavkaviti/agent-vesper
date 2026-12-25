@@ -14,7 +14,8 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - Bearer-token authentication for private routes; missing token fails closed.
 - SQLite event persistence on the persistent data volume; DB work runs off async request workers.
 - Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.
-- Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.\n- A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.
+- Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.
+- A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.
 - Structured logs and explicit capability/authority reporting.
 - No wallet keys, seed phrases, signing, trading, or external financial side effects.
 
@@ -26,7 +27,8 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/status` | Bearer token |
 | GET | `/v1/capabilities` | Bearer token |
 | GET | `/v1/market/xlm-usdc` | Bearer token |
-| GET | `/v1/market/xlm-usdc/candles?resolution=1h` | Bearer token |\n| GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |
+| GET | `/v1/market/xlm-usdc/candles?resolution=1h` | Bearer token |
+| GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 

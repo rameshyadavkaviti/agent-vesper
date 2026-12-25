@@ -15,7 +15,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - SQLite event persistence on the persistent data volume; DB work runs off async request workers.
 - Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.
 - Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.
-- A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.
+- A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.\n- A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.
 - Structured logs and explicit capability/authority reporting.
 - No wallet keys, seed phrases, signing, trading, or external financial side effects.
 
@@ -28,7 +28,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/capabilities` | Bearer token |
 | GET | `/v1/market/xlm-usdc` | Bearer token |
 | GET | `/v1/market/xlm-usdc/candles?resolution=1h` | Bearer token |
-| GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |
+| GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |\n| GET | `/v1/evidence?limit=100` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 
@@ -44,7 +44,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 - `VESPER_SERVICE_NAME` (default `VESPER`)
 - `RUST_LOG` (default `info`)
 
-Candle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 1d (1m), 6d (5m), 20d (15m), 80d (1h), and 365d (1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
+The authenticated evidence endpoint returns the latest source-linked normalized observations. Candle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 1d (1m), 6d (5m), 20d (15m), 80d (1h), and 365d (1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
 
 ## Development
 Requires stable Rust.

@@ -14,6 +14,14 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - Bearer-token authentication for private routes; missing token fails closed.
 - SQLite event persistence on the persistent data volume; DB work runs off async request workers.
 - Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.
+- Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.
+- A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.
+- A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.
+- Deterministic market features: multi-period return, realized volatility, maximum drawdown, intrabar range, volumes, trade count, and data freshness.
+- A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.
+- A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting. Every result includes a gate that blocks live review until sample size, drawdown, out-of-sample, and signer criteria are met.
+- A fail-closed hypothetical risk evaluator covering notional, exposure, daily loss, drawdown, spread, slippage, data freshness, and kill-switch state. It has no transaction authority.
+- Public-key-only Stellar account observation using `STELLAR_ACCOUNT_PUBLIC_KEY`; account balances and liabilities are source-linked in the evidence store. No signing secret is read.
 - Structured logs and explicit capability/authority reporting.
 - No wallet keys, seed phrases, signing, trading, or external financial side effects.
 
@@ -25,6 +33,15 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/status` | Bearer token |
 | GET | `/v1/capabilities` | Bearer token |
 | GET | `/v1/market/xlm-usdc` | Bearer token |
+| GET | `/v1/market/xlm-usdc/candles?resolution=1h` | Bearer token |
+| GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |
+| GET | `/v1/evidence?limit=100` | Bearer token |
+| GET | `/v1/market/xlm-usdc/features?resolution=1h&lookback=24` | Bearer token |
+| GET | `/v1/market/xlm-usdc/analysis` | Bearer token |
+| GET | `/v1/strategies/paper-backtest?resolution=1h&lookback=500` | Bearer token |
+| GET | `/v1/risk/policy` | Bearer token |
+| POST | `/v1/risk/evaluate` | Bearer token |
+| GET | `/v1/wallet/observe` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 
@@ -34,9 +51,13 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 - `PORT` (default 8080)
 - `VESPER_API_TOKEN` (required for private API routes)
 - `VESPER_DATA_DIR` (default `/data`)
-- `VESPER_HORIZON_URL` (default `https://horizon.stellar.org`)
+- `STELLAR_NETWORK` (default `mainnet`; this runtime currently rejects other networks)
+- `STELLAR_HORIZON_URL` (default `https://horizon.stellar.org`; preferred)
+- `VESPER_HORIZON_URL` (deprecated compatibility fallback)
 - `VESPER_SERVICE_NAME` (default `VESPER`)
 - `RUST_LOG` (default `info`)
+
+The authenticated evidence endpoint returns the latest source-linked normalized observations. Candle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 1d (1m), 6d (5m), 20d (15m), 80d (1h), and 365d (1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
 
 ## Development
 Requires stable Rust.
@@ -49,4 +70,4 @@ cargo run
 ```
 
 ## Safety and status
-Research, market-data ingestion, Stellar public-data adapters, evidence synthesis, risk analysis, and adaptive evaluation remain planned until implemented and verified. Wallet signing, trading, transfers, and irreversible actions remain locked behind separate transaction-specific authorization. Rust is selected for type safety and predictable resource control; it does not replace evidence, testing, or sound decision-making.
+Historical XLM/USDC candle retrieval and the read-only order-book adapter are implemented in source but await fresh CI and production verification. Network-wide Stellar ingestion, evidence synthesis, risk analysis, and adaptive evaluation remain planned. Wallet signing, trading, transfers, and irreversible actions remain locked behind separate transaction-specific authorization. Rust is selected for type safety and predictable resource control; it does not replace evidence, testing, or sound decision-making.

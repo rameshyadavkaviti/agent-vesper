@@ -1,5 +1,6 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use crate::market::{Candle, StellarAsset};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
@@ -36,7 +37,38 @@ impl EventStore {
                 outcome TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             );
-            CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);"
+            CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);
+            CREATE TABLE IF NOT EXISTS market_candles (
+                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, bucket_start_ms INTEGER NOT NULL,
+                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                base_volume_xlm REAL NOT NULL, quote_volume_usdc REAL NOT NULL, trade_count INTEGER NOT NULL,
+                source TEXT NOT NULL, retrieved_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(pair,resolution_ms,bucket_start_ms)
+            );
+            CREATE INDEX IF NOT EXISTS idx_market_candles_time ON market_candles(pair,resolution_ms,bucket_start_ms DESC);
+            CREATE TABLE IF NOT EXISTS evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, source TEXT NOT NULL,
+                source_key TEXT NOT NULL, event_time_ms INTEGER, ingested_at_ms INTEGER NOT NULL,
+                schema_version TEXT NOT NULL, payload_json TEXT NOT NULL, confidence REAL,
+                UNIQUE(source,source_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_evidence_event_time ON evidence(event_time_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_evidence_kind_time ON evidence(kind,event_time_ms DESC);
+            CREATE TABLE IF NOT EXISTS stellar_assets (
+                asset_type TEXT NOT NULL, asset_code TEXT NOT NULL, asset_issuer TEXT NOT NULL,
+                paging_token TEXT NOT NULL UNIQUE, num_claimable_balances INTEGER NOT NULL,
+                num_contracts INTEGER NOT NULL, num_liquidity_pools INTEGER NOT NULL,
+                accounts_json TEXT NOT NULL, balances_json TEXT NOT NULL, flags_json TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(asset_type,asset_code,asset_issuer)
+            );
+            CREATE TABLE IF NOT EXISTS stellar_scan_state (
+                stream TEXT PRIMARY KEY, cursor TEXT NOT NULL, updated_at_ms INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS market_watermarks (
+                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, watermark_end_ms INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL, PRIMARY KEY(pair,resolution_ms)
+            );"
         )
     }
 
@@ -60,6 +92,136 @@ impl EventStore {
         Ok(event)
     }
 
+
+    pub fn asset_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='assets'", [], |r| r.get::<_, String>(0)).optional()
+    }
+
+    pub fn persist_asset_page(&self, assets: &[StellarAsset], next_cursor: Option<&str>, has_more: bool, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for asset in assets {
+            changed += tx.execute(
+                "INSERT INTO stellar_assets(asset_type,asset_code,asset_issuer,paging_token,num_claimable_balances,num_contracts,num_liquidity_pools,accounts_json,balances_json,flags_json,updated_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(asset_type,asset_code,asset_issuer) DO UPDATE SET paging_token=excluded.paging_token,num_claimable_balances=excluded.num_claimable_balances,num_contracts=excluded.num_contracts,num_liquidity_pools=excluded.num_liquidity_pools,accounts_json=excluded.accounts_json,balances_json=excluded.balances_json,flags_json=excluded.flags_json,updated_at_ms=excluded.updated_at_ms",
+                params![asset.asset_type,asset.asset_code,asset.asset_issuer,asset.paging_token,asset.num_claimable_balances,asset.num_contracts,asset.num_liquidity_pools,asset.accounts.to_string(),asset.balances.to_string(),asset.flags.to_string(),scanned_at_ms],
+            )?;
+            let payload = serde_json::to_string(asset)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.asset','stellar_horizon_assets',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}:{}",asset.asset_type,asset.asset_code,asset.asset_issuer),scanned_at_ms,payload],
+            )?;
+        }
+        if has_more {
+            let cursor = next_cursor.ok_or(rusqlite::Error::InvalidQuery)?;
+            tx.execute(
+                "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('assets',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+                params![cursor,scanned_at_ms],
+            )?;
+        } else {
+            tx.execute("DELETE FROM stellar_scan_state WHERE stream='assets'", [])?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    pub fn recent_evidence(&self, limit: u32) -> rusqlite::Result<Vec<serde_json::Value>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT id,kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence FROM evidence ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map([limit], |r| {
+            let payload: String = r.get(7)?;
+            let payload: serde_json::Value = serde_json::from_str(&payload)
+                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e)))?;
+            Ok(serde_json::json!({
+                "id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,
+                "source":r.get::<_,String>(2)?,"source_key":r.get::<_,String>(3)?,
+                "event_time_ms":r.get::<_,Option<i64>>(4)?,"ingested_at_ms":r.get::<_,i64>(5)?,
+                "schema_version":r.get::<_,String>(6)?,"payload":payload,
+                "confidence":r.get::<_,Option<f64>>(8)?
+            }))
+        })?;
+        rows.collect()
+    }
+
+    pub fn evidence_count(&self) -> rusqlite::Result<u64> {
+        let db = self.connect()?;
+        db.query_row("SELECT COUNT(*) FROM evidence", [], |r| r.get(0))
+    }
+
+    pub fn asset_count(&self) -> rusqlite::Result<u64> {
+        let db = self.connect()?;
+        db.query_row("SELECT COUNT(*) FROM stellar_assets", [], |r| r.get(0))
+    }
+
+    pub fn upsert_candles(&self, candles: &[Candle], resolution_ms: i64, watermark_end_ms: i64, retrieved_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for candle in candles {
+            changed += tx.execute(
+                "INSERT INTO market_candles(pair,resolution_ms,bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count,source,retrieved_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(pair,resolution_ms,bucket_start_ms) DO UPDATE SET open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,base_volume_xlm=excluded.base_volume_xlm,quote_volume_usdc=excluded.quote_volume_usdc,trade_count=excluded.trade_count,source=excluded.source,retrieved_at_ms=excluded.retrieved_at_ms",
+                params![candle.pair,candle.resolution_ms,candle.bucket_start_ms,candle.open,candle.high,candle.low,candle.close,candle.base_volume_xlm,candle.quote_volume_usdc,candle.trade_count,candle.source,retrieved_at_ms],
+            )?;
+            let payload = serde_json::to_string(candle)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('market.candle','stellar_horizon_trade_aggregations',?1,?2,?3,'1.0',?4,1.0) ON CONFLICT(source,source_key) DO UPDATE SET event_time_ms=excluded.event_time_ms,ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![format!("{}:{}:{}",candle.pair,candle.resolution_ms,candle.bucket_start_ms),candle.bucket_start_ms,retrieved_at_ms,payload],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO market_watermarks(pair,resolution_ms,watermark_end_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET watermark_end_ms=MAX(watermark_end_ms,excluded.watermark_end_ms),updated_at_ms=excluded.updated_at_ms",
+            params![resolution_ms,watermark_end_ms,retrieved_at_ms],
+        )?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    pub fn candle_watermark(&self, resolution_ms: i64) -> rusqlite::Result<Option<i64>> {
+        let db = self.connect()?;
+        db.query_row(
+            "SELECT watermark_end_ms FROM market_watermarks WHERE pair='XLM/USDC' AND resolution_ms=?1",
+            [resolution_ms], |r| r.get(0)
+        ).optional()
+    }
+
+    pub fn latest_candles(&self, resolution_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM (SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 ORDER BY bucket_start_ms DESC LIMIT ?2) ORDER BY bucket_start_ms ASC")?;
+        let rows = stmt.query_map(params![resolution_ms,limit], |r| Ok(Candle {
+            pair: "XLM/USDC", resolution_ms, bucket_start_ms:r.get(0)?,
+            open:r.get(1)?, high:r.get(2)?, low:r.get(3)?, close:r.get(4)?,
+            base_volume_xlm:r.get(5)?, quote_volume_usdc:r.get(6)?, trade_count:r.get(7)?,
+            source: "stellar_horizon_trade_aggregations",
+        }))?;
+        rows.collect()
+    }
+
+    pub fn record_evidence(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<()> {
+        let encoded = serde_json::to_string(payload)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let db = self.connect()?;
+        db.execute(
+            "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES(?1,?2,?3,?4,?5,'1.0',?6,NULL) ON CONFLICT(source,source_key) DO UPDATE SET kind=excluded.kind,event_time_ms=excluded.event_time_ms,ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+            params![kind,source,source_key,event_time_ms,ingested_at_ms,encoded],
+        )?;
+        Ok(())
+    }
+
+    pub fn recent_candles(&self, resolution_ms: i64, start_ms: i64, end_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 AND bucket_start_ms>=?2 AND bucket_start_ms<?3 ORDER BY bucket_start_ms ASC LIMIT ?4")?;
+        let rows = stmt.query_map(params![resolution_ms,start_ms,end_ms,limit], |r| Ok(Candle {
+            pair: "XLM/USDC", resolution_ms, bucket_start_ms:r.get(0)?,
+            open:r.get(1)?, high:r.get(2)?, low:r.get(3)?, close:r.get(4)?,
+            base_volume_xlm:r.get(5)?, quote_volume_usdc:r.get(6)?, trade_count:r.get(7)?,
+            source: "stellar_horizon_trade_aggregations",
+        }))?;
+        rows.collect()
+    }
+
     pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<Event>> {
         let db = self.connect()?;
         let mut stmt = db.prepare(
@@ -76,6 +238,38 @@ impl EventStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn candle_upsert_is_idempotent_and_watermark_is_monotonic() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("candles.db"));
+        store.initialize().unwrap();
+        let candle = Candle {
+            pair: "XLM/USDC", resolution_ms: 60_000, bucket_start_ms: 120_000,
+            open: 1.0, high: 1.1, low: 0.9, close: 1.05,
+            base_volume_xlm: 100.0, quote_volume_usdc: 105.0,
+            trade_count: 4, source: "stellar_horizon_trade_aggregations",
+        };
+        assert_eq!(store.upsert_candles(std::slice::from_ref(&candle), 60_000, 180_000, 200_000).unwrap(), 1);
+        assert_eq!(store.upsert_candles(&[candle], 60_000, 150_000, 210_000).unwrap(), 1);
+        assert_eq!(store.candle_watermark(60_000).unwrap(), Some(180_000));
+        let rows = store.recent_candles(60_000, 0, 300_000, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].close, 1.05);
+        assert_eq!(store.evidence_count().unwrap(), 1);
+        let evidence = store.recent_evidence(10).unwrap();
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0]["kind"], "market.candle");
+    }
+
+    #[test]
+    fn empty_candle_window_still_advances_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("empty.db"));
+        store.initialize().unwrap();
+        assert_eq!(store.upsert_candles(&[], 300_000, 900_000, 1_000_000).unwrap(), 0);
+        assert_eq!(store.candle_watermark(300_000).unwrap(), Some(900_000));
+    }
+
     #[test]
     fn sqlite_event_roundtrip() {
         let dir = tempfile::tempdir().unwrap();

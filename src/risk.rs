@@ -148,3 +148,21 @@ mod tests {
     }
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WalkForwardGate {
+    pub eligible_for_live_review: bool,
+    pub live_execution_enabled: bool,
+    pub blockers: Vec<&'static str>,
+}
+
+pub fn assess_walk_forward(report: &crate::strategy::WalkForwardReport) -> WalkForwardGate {
+    let mut blockers = Vec::new();
+    if report.folds.len() < 3 { blockers.push("insufficient_walk_forward_folds"); }
+    if report.total_closed_trades < 30 { blockers.push("insufficient_out_of_sample_trade_sample"); }
+    if report.average_fold_return_pct <= 0.0 { blockers.push("non_positive_average_fold_return"); }
+    if report.worst_fold_drawdown_pct > RiskPolicy::default().max_drawdown_pct { blockers.push("out_of_sample_drawdown_threshold_exceeded"); }
+    if !report.all_folds_closed { blockers.push("one_or_more_folds_end_with_open_position"); }
+    blockers.push("independent_signer_and_live_portfolio_risk_controls_not_implemented");
+    WalkForwardGate { eligible_for_live_review: blockers.is_empty(), live_execution_enabled: false, blockers }
+}

@@ -47,7 +47,7 @@ impl EventStore {
             );
             CREATE INDEX IF NOT EXISTS idx_market_candles_time ON market_candles(pair,resolution_ms,bucket_start_ms DESC);
             CREATE TABLE IF NOT EXISTS market_watermarks (
-                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, last_bucket_start_ms INTEGER NOT NULL,
+                pair TEXT NOT NULL, resolution_ms INTEGER NOT NULL, watermark_end_ms INTEGER NOT NULL,
                 updated_at_ms INTEGER NOT NULL, PRIMARY KEY(pair,resolution_ms)
             );"
         )
@@ -85,7 +85,7 @@ impl EventStore {
             )?;
         }
         tx.execute(
-            "INSERT INTO market_watermarks(pair,resolution_ms,last_bucket_start_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET last_bucket_start_ms=MAX(last_bucket_start_ms,excluded.last_bucket_start_ms),updated_at_ms=excluded.updated_at_ms",
+            "INSERT INTO market_watermarks(pair,resolution_ms,watermark_end_ms,updated_at_ms) VALUES('XLM/USDC',?1,?2,?3) ON CONFLICT(pair,resolution_ms) DO UPDATE SET watermark_end_ms=MAX(watermark_end_ms,excluded.watermark_end_ms),updated_at_ms=excluded.updated_at_ms",
             params![resolution_ms,watermark_end_ms,retrieved_at_ms],
         )?;
         tx.commit()?;
@@ -95,7 +95,7 @@ impl EventStore {
     pub fn candle_watermark(&self, resolution_ms: i64) -> rusqlite::Result<Option<i64>> {
         let db = self.connect()?;
         db.query_row(
-            "SELECT last_bucket_start_ms FROM market_watermarks WHERE pair='XLM/USDC' AND resolution_ms=?1",
+            "SELECT watermark_end_ms FROM market_watermarks WHERE pair='XLM/USDC' AND resolution_ms=?1",
             [resolution_ms], |r| r.get(0)
         ).optional()
     }

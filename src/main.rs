@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{env, sync::Arc, time::Instant};
 use subtle::ConstantTimeEq;
-use market::MarketClient;
+use market::{CandleResolution, MarketClient};
 use store::EventStore;
 
 #[derive(Clone)]
@@ -136,6 +136,52 @@ async fn market_xlm_usdc(
     Ok(Json(serde_json::to_value(snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?))
 }
 
+
+#[derive(Deserialize)]
+struct CandleQuery {
+    resolution: String,
+    start_time: Option<i64>,
+    end_time: Option<i64>,
+    #[serde(default = "default_candle_limit")]
+    limit: u32,
+}
+fn default_candle_limit() -> u32 { 2000 }
+
+async fn market_candles(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<CandleQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    if !(1..=2000).contains(&q.limit) { return Err(StatusCode::BAD_REQUEST); }
+    let resolution = CandleResolution::parse(&q.resolution).ok_or(StatusCode::BAD_REQUEST)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let end = q.end_time.unwrap_or(now);
+    let start = q.start_time.unwrap_or(end.saturating_sub(resolution.max_window_ms));
+    if start < 0 || end <= start || end - start > resolution.max_window_ms {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let candles = s.market.trade_candles(resolution, start, end).await.map_err(|error| {
+        tracing::warn!(%error, "Stellar historical candle retrieval failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let retrieved_at = now;
+    let store = s.store.clone();
+    let persisted = candles.clone();
+    let stored = tokio::task::spawn_blocking(move || store.upsert_candles(&persisted, retrieved_at))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "candle persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let store = s.store.clone();
+    let rows = tokio::task::spawn_blocking(move || store.recent_candles(resolution.millis, start, end, q.limit))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({
+        "pair":"XLM/USDC","resolution":resolution.name,"resolution_ms":resolution.millis,
+        "start_time":start,"end_time":end,"received":candles.len(),"upserted":stored,
+        "returned":rows.len(),"candles":rows,
+        "limitations":["Only trade-bearing intervals are returned; missing intervals are not synthesized as zero-volume candles.","Public SDF Horizon history may be limited to approximately one year."]
+    })))
+}
+
 async fn events(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EventQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -176,6 +222,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/identity", get(identity)).route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
+        .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

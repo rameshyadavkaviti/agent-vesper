@@ -228,7 +228,9 @@ async fn paper_backtest(
         .map_err(|error| { tracing::error!(%error, "paper backtest candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
     let report = strategy::sma_cross_backtest(&candles, 10_000.0, 0.10, 10.0, 5.0)
         .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-    let payload = serde_json::to_value(&report).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let report_payload = serde_json::to_value(&report).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let risk_gate = risk::assess_paper_strategy(&report);
+    let payload = json!({"report":report_payload,"risk_gate":risk_gate,"execution_authority":"none","mode":"paper_only"});
     let as_of = candles.last().map(|c| c.bucket_start_ms);
     let source_key = format!("{}:{}:{}:{}", report.pair, report.resolution_ms, report.strategy_version, as_of.unwrap_or(0));
     let store = s.store.clone();
@@ -239,7 +241,7 @@ async fn paper_backtest(
         &saved
     )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
       .map_err(|error| { tracing::error!(%error, "paper backtest evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    Ok(Json(json!({"report":payload,"execution_authority":"none","mode":"paper_only"})))
+    Ok(Json(payload))
 }
 
 async fn market_analysis(

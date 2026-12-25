@@ -2,8 +2,9 @@
 
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 def database_path() -> Path:
@@ -20,8 +21,21 @@ def connect() -> sqlite3.Connection:
     return connection
 
 
+@contextmanager
+def connection_scope() -> Iterator[sqlite3.Connection]:
+    db = connect()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def initialize_store() -> None:
-    with connect() as db:
+    with connection_scope() as db:
         db.execute(
             """CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -36,7 +50,7 @@ def initialize_store() -> None:
 
 
 def append_event(event_type: str, summary: str, source: str, outcome: str) -> dict[str, Any]:
-    with connect() as db:
+    with connection_scope() as db:
         cursor = db.execute(
             "INSERT INTO events(event_type, summary, source, outcome) VALUES (?, ?, ?, ?)",
             (event_type, summary, source, outcome),
@@ -46,7 +60,7 @@ def append_event(event_type: str, summary: str, source: str, outcome: str) -> di
 
 
 def recent_events(limit: int) -> list[dict[str, Any]]:
-    with connect() as db:
+    with connection_scope() as db:
         rows = db.execute(
             "SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()

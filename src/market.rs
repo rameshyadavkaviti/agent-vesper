@@ -314,3 +314,80 @@ mod candle_tests {
         assert!(CandleResolution::parse("30s").is_none());
     }
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct StellarAsset {
+    pub asset_type: String,
+    #[serde(default)]
+    pub asset_code: String,
+    #[serde(default)]
+    pub asset_issuer: String,
+    pub paging_token: String,
+    #[serde(default)]
+    pub num_claimable_balances: i64,
+    #[serde(default)]
+    pub num_contracts: i64,
+    #[serde(default)]
+    pub num_liquidity_pools: i64,
+    #[serde(default)]
+    pub accounts: serde_json::Value,
+    #[serde(default)]
+    pub balances: serde_json::Value,
+    #[serde(default)]
+    pub flags: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct AssetPageResponse {
+    #[serde(default)]
+    _links: AggregationLinks,
+    #[serde(default)]
+    _embedded: AssetPageEmbedded,
+}
+#[derive(Debug, Default, Deserialize)]
+struct AssetPageEmbedded { #[serde(default)] records: Vec<StellarAsset> }
+
+#[derive(Debug, Serialize)]
+pub struct AssetPage {
+    pub assets: Vec<StellarAsset>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+impl MarketClient {
+    pub async fn asset_page(&self, cursor: Option<&str>, limit: u32) -> Result<AssetPage, String> {
+        if !(1..=200).contains(&limit) {
+            return Err("Asset page limit must be between 1 and 200".into());
+        }
+        let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
+            .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
+        let mut url = base.join("assets")
+            .map_err(|e| format!("Invalid Horizon assets URL: {e}"))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("order", "asc").append_pair("limit", &limit.to_string());
+            if let Some(cursor) = cursor { query.append_pair("cursor", cursor); }
+        }
+        let response = self.http.get(url).send().await
+            .map_err(|e| format!("Horizon assets request: {e}"))?
+            .error_for_status().map_err(|e| format!("Horizon assets HTTP status: {e}"))?;
+        let page: AssetPageResponse = response.json().await
+            .map_err(|e| format!("Horizon assets JSON: {e}"))?;
+        let has_more = !page._links.next.href.is_empty();
+        let assets = page._embedded.records;
+        for asset in &assets {
+            if asset.paging_token.is_empty()
+                || !matches!(asset.asset_type.as_str(), "credit_alphanum4" | "credit_alphanum12")
+                || asset.asset_code.is_empty() || asset.asset_issuer.len() != 56
+                || asset.num_claimable_balances < 0 || asset.num_contracts < 0
+                || asset.num_liquidity_pools < 0 {
+                return Err("Invalid Stellar asset metadata record".into());
+            }
+        }
+        let next_cursor = assets.last().map(|asset| asset.paging_token.clone());
+        if has_more && next_cursor.is_none() {
+            return Err("Horizon assets page advertises more records but returned no cursor".into());
+        }
+        Ok(AssetPage { assets, next_cursor, has_more })
+    }
+}

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{env, sync::Arc, time::Instant};
 use subtle::ConstantTimeEq;
-use market::{CandleResolution, MarketClient};
+use market::{CandleResolution, MarketClient, MarketFeatures};
 use store::EventStore;
 
 #[derive(Clone)]
@@ -157,6 +157,37 @@ struct AssetScanQuery { limit: Option<u32> }
 struct EvidenceQuery { #[serde(default = "default_evidence_limit")] limit: u32 }
 fn default_evidence_limit() -> u32 { 100 }
 
+#[derive(Deserialize)]
+struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
+
+async fn market_features(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<FeatureQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let resolution_name = q.resolution.as_deref().unwrap_or("1h");
+    let resolution = CandleResolution::parse(resolution_name).ok_or(StatusCode::BAD_REQUEST)?;
+    let lookback = q.lookback.unwrap_or(24);
+    if !(2..=2000).contains(&lookback) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "feature candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let features = MarketFeatures::derive(&candles, resolution, now)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let payload = serde_json::to_value(&features).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let source_key = format!("{}:{}:{}", features.pair, features.resolution, features.last_bucket_ms);
+    let store = s.store.clone();
+    let saved = payload.clone();
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "market.features", "vesper_feature_engine", &source_key,
+        Some(features.last_bucket_ms), now, &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "derived feature persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({"features":payload,"evidence_source":"vesper_feature_engine","authority":"read_only"})))
+}
+
 async fn evidence(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EvidenceQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -295,6 +326,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/evidence", get(evidence))
+        .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

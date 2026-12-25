@@ -191,12 +191,12 @@ async fn validate_transaction_intent(
     let mut validation = validate_intent(&intent, &expected_source, mid, now, &RiskPolicy::default());
     let store = s.store.clone();
     let evidence_ids = intent.evidence_ids.clone();
-    let evidence_ok = tokio::task::spawn_blocking(move || store.evidence_ids_exist(&evidence_ids))
+    let evidence_ok = tokio::task::spawn_blocking(move || store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000))
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(|error| { tracing::error!(%error, "intent evidence reference check failed"); StatusCode::SERVICE_UNAVAILABLE })?;
     if !evidence_ok {
         validation.valid_for_signer_review = false;
-        validation.violations.push("unknown_evidence_id");
+        validation.violations.push("missing_stale_or_incomplete_evidence_bundle");
     }
     let source_key = intent.intent_id.clone();
     let payload = json!({

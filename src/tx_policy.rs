@@ -1,9 +1,8 @@
 use crate::risk::RiskPolicy;
+use crate::market::USDC_ISSUER;
 use serde::{Deserialize, Serialize};
 
-pub const USDC_ISSUER: &str = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
-
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetDescriptor {
     pub asset_type: String,
@@ -11,7 +10,7 @@ pub struct AssetDescriptor {
     pub asset_issuer: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransactionIntent {
     pub schema_version: String,

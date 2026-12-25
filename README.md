@@ -17,7 +17,8 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.
 - A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.
 - A global Stellar operations scanner that initializes at the current Horizon tip, then ingests new operations incrementally with durable cursor checkpoints; it does not backfill the entire chain by default.
-- A paginated liquidity-pool catalogue scanner that stores pool reserves, shares, fee tiers, trustline counts, and ledger metadata as source-linked evidence.\n- Bounded retention: up to 20k candle rows per resolution, 100k candle evidence rows, 50k global operations, 20k daily asset snapshots, 20k ledger-versioned pool snapshots, and 5k rows per derived evidence kind.
+- A paginated liquidity-pool catalogue scanner that stores pool reserves, shares, fee tiers, trustline counts, and ledger metadata as source-linked evidence.
+- Bounded retention: up to 20k candle rows per resolution, 100k candle evidence rows, 50k global operations, 20k daily asset snapshots, 20k ledger-versioned pool snapshots, and 5k rows per derived evidence kind.
 - A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.
 - Deterministic market features: multi-period return, realized volatility, maximum drawdown, intrabar range, volumes, trade count, and data freshness.
 - A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.

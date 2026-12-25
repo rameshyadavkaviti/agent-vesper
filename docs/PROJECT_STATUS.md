@@ -26,7 +26,8 @@
 - GET /v1/market/xlm-usdc — bearer-token protected; reads Stellar Mainnet native XLM / Circle USDC order book and persists an audit event.
 - GET /v1/market/xlm-usdc/candles — bearer-token protected; fetches bounded Horizon trade aggregations for 1m/5m/15m/1h/1d/1w and persists normalized records with per-resolution watermarks.
 - GET /v1/stellar/assets/scan — bearer-token protected; ingests one bounded page of Stellar asset metadata per request and resumes from a durable cursor.
-- GET /v1/stellar/operations/scan — bearer-token protected; initializes at the current Horizon tip and incrementally ingests new global operations with durable cursor checkpoints.\n- GET /v1/stellar/liquidity-pools/scan — bearer-token protected; scans one bounded page of liquidity-pool metadata and persists reserve/share/fee/trustline evidence.
+- GET /v1/stellar/operations/scan — bearer-token protected; initializes at the current Horizon tip and incrementally ingests new global operations with durable cursor checkpoints.
+- GET /v1/stellar/liquidity-pools/scan — bearer-token protected; scans one bounded page of liquidity-pool metadata and persists reserve/share/fee/trustline evidence.
 - GET /v1/evidence — bearer-token protected; returns recent source-linked observations with event time, ingestion time, schema version, and normalized payload.
 - GET /v1/market/xlm-usdc/features — bearer-token protected; derives and persists deterministic returns, realized volatility, drawdown, intrabar range, volume, trade-count, and freshness features from stored candles.
 - GET /v1/market/xlm-usdc/analysis — bearer-token protected; produces a descriptive 1h/1d/1w alignment and data-quality assessment with observe-only authority.

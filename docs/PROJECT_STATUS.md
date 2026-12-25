@@ -36,7 +36,7 @@
 - GET /v1/risk/policy and POST /v1/risk/evaluate — expose provisional fail-closed risk limits and caller-supplied hypothetical checks; neither authorizes transactions.
 - GET /v1/wallet/observe — bearer-token protected; reads the account named by `STELLAR_ACCOUNT_PUBLIC_KEY`, persists a source-linked snapshot, and has no signing authority.
 - GET /v1/portfolio/observe — bearer-token protected; values the XLM/USDC subset using the live native order book, reports unpriced assets and concentration, and persists the snapshot.
-- POST /v1/transactions/intent/validate — bearer-token protected; validates bounded XLM/USDC offer intents against source account, issuer, notional, price deviation, fee, time bounds, expiry, and evidence references. It cannot sign or submit.
+- POST /v1/transactions/intent/validate — bearer-token protected; validates bounded XLM/USDC offer intents against source account, issuer, notional, price deviation, fee, time bounds, expiry, and evidence references. It cannot sign or submit. It also fails closed because current portfolio coverage excludes claimable balances, liquidity-pool positions, and Soroban positions.
 - POST /v1/events — bearer-token protected, append-only event record.
 - GET /v1/events — bearer-token protected, bounded recent event records.
 

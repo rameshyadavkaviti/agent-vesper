@@ -593,3 +593,81 @@ impl MarketClient {
         })
     }
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StellarOperation {
+    pub paging_token: String,
+    pub id: String,
+    pub operation_type: String,
+    pub created_at: Option<String>,
+    pub transaction_hash: Option<String>,
+    pub successful: Option<bool>,
+    pub source_account: Option<String>,
+    pub details: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct OperationPageResponse {
+    #[serde(default)]
+    _links: AggregationLinks,
+    #[serde(default)]
+    _embedded: OperationPageEmbedded,
+}
+#[derive(Debug, Default, Deserialize)]
+struct OperationPageEmbedded { #[serde(default)] records: Vec<serde_json::Value> }
+
+#[derive(Debug, Serialize)]
+pub struct OperationPage {
+    pub records: Vec<StellarOperation>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+impl MarketClient {
+    pub async fn operations_page(&self, cursor: Option<&str>, order: &str, limit: u32) -> Result<OperationPage, String> {
+        if !(1..=200).contains(&limit) || !matches!(order, "asc" | "desc") {
+            return Err("Invalid Horizon operations pagination arguments".into());
+        }
+        let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
+            .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
+        let mut url = base.join("operations")
+            .map_err(|e| format!("Invalid Horizon operations URL: {e}"))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("order", order).append_pair("limit", &limit.to_string())
+                .append_pair("include_failed", "false");
+            if let Some(cursor) = cursor { query.append_pair("cursor", cursor); }
+        }
+        let response = self.http.get(url).send().await
+            .map_err(|e| format!("Horizon operations request: {e}"))?
+            .error_for_status().map_err(|e| format!("Horizon operations HTTP status: {e}"))?;
+        let page: OperationPageResponse = response.json().await
+            .map_err(|e| format!("Horizon operations JSON: {e}"))?;
+        let has_more = !page._links.next.href.is_empty();
+        let mut records = Vec::with_capacity(page._embedded.records.len());
+        for raw in page._embedded.records {
+            let string_field = |name: &str| raw.get(name).and_then(|v| v.as_str()).map(str::to_owned);
+            let paging_token = string_field("paging_token").filter(|v| !v.is_empty())
+                .ok_or_else(|| "Horizon operation is missing paging_token".to_owned())?;
+            let id = string_field("id").unwrap_or_else(|| paging_token.clone());
+            let operation_type = string_field("type").ok_or_else(|| "Horizon operation is missing type".to_owned())?;
+            let mut details = serde_json::Map::new();
+            for key in ["amount","asset_type","asset_code","asset_issuer","from","to","destination","price","price_r","offer_id","liquidity_pool_id","reserve_a","reserve_b","claimants","balance_id","starting_balance","funder","account","into","path","trustor","trustee"] {
+                if let Some(value) = raw.get(key) { details.insert(key.to_owned(), value.clone()); }
+            }
+            records.push(StellarOperation {
+                paging_token, id, operation_type,
+                created_at: string_field("created_at"),
+                transaction_hash: string_field("transaction_hash"),
+                successful: raw.get("transaction_successful").and_then(|v| v.as_bool()),
+                source_account: string_field("source_account"),
+                details: serde_json::Value::Object(details),
+            });
+        }
+        let next_cursor = records.last().map(|record| record.paging_token.clone());
+        if has_more && next_cursor.is_none() {
+            return Err("Horizon operations page advertises more records but returned no cursor".into());
+        }
+        Ok(OperationPage { records, next_cursor, has_more })
+    }
+}

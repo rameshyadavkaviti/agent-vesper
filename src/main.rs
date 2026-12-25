@@ -214,6 +214,35 @@ async fn risk_evaluate(
     })))
 }
 
+async fn walk_forward_backtest(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<BacktestQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let resolution = CandleResolution::parse(q.resolution.as_deref().unwrap_or("1h"))
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let lookback = q.lookback.unwrap_or(500);
+    if !(30..=2000).contains(&lookback) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let candles = tokio::task::spawn_blocking(move || store.latest_candles(resolution.millis, lookback))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "walk-forward candle query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let report = strategy::walk_forward_validate(&candles, 3, 10_000.0, 0.10, 10.0, 5.0)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let gate = risk::assess_walk_forward(&report);
+    let source_key = format!("XLM/USDC:{}:{}:{}", resolution.millis, report.folds.first().map(|f| f.evaluation_start_ms).unwrap_or(0), report.folds.last().map(|f| f.evaluation_end_ms).unwrap_or(0));
+    let payload = json!({"report":report,"risk_gate":gate,"execution_authority":"none","mode":"walk_forward_simulation_only"});
+    let as_of = candles.last().map(|c| c.bucket_start_ms);
+    let store = s.store.clone();
+    let saved = payload.clone();
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "strategy.walk_forward", "vesper_walk_forward_engine", &source_key, as_of,
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64,
+        &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "walk-forward evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(payload))
+}
+
 async fn paper_backtest(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<BacktestQuery>
 ) -> Result<Json<Value>, StatusCode> {
@@ -479,6 +508,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc/features", get(market_features))
         .route("/v1/market/xlm-usdc/analysis", get(market_analysis))
         .route("/v1/strategies/paper-backtest", get(paper_backtest))
+        .route("/v1/strategies/walk-forward", get(walk_forward_backtest))
         .route("/v1/wallet/observe", get(wallet_observe))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))

@@ -115,7 +115,9 @@ fn analyze(book: &OrderBook) -> Result<(Option<f64>, Option<f64>, f64, f64), Str
             return Err("Locked or crossed order book: best bid must be below best ask".into());
         }
     }
-    let bid_depth = bids.iter().map(|(_, amount)| amount).sum();
+    // Horizon bid amount is quoted in the counter asset (USDC); convert to base XLM.
+    let bid_depth = bids.iter().map(|(price, amount)| amount / price).sum();
+    // Horizon ask amount is already expressed in the base asset (XLM).
     let ask_depth = asks.iter().map(|(_, amount)| amount).sum();
     Ok((best_bid, best_ask, bid_depth, ask_depth))
 }
@@ -139,7 +141,7 @@ mod tests {
         let (bid, ask, bid_depth, ask_depth) = analyze(&book).unwrap();
         assert_eq!(bid, Some(1.0));
         assert_eq!(ask, Some(1.01));
-        assert_eq!(bid_depth, 30.0);
+        assert!((bid_depth - (10.0 / 0.99 + 20.0)).abs() < 1e-9);
         assert_eq!(ask_depth, 12.0);
     }
 

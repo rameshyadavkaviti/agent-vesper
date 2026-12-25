@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{env, sync::Arc, time::Instant};
 use subtle::ConstantTimeEq;
-use market::{CandleResolution, MarketClient, MarketFeatures};
+use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use store::EventStore;
 use risk::{RiskInput, RiskPolicy};
 
@@ -80,7 +80,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation"],
         "capabilities_disabled":["research","wallet_signing","trade_execution","skill_ingestion","scheduler"],
         "financial_execution":"locked","wallet_connected":false
     })))
@@ -105,6 +105,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"historical_candles","name":"Incremental XLM/USDC trade aggregations","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_read","name":"Stellar account observation by public key","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"portfolio_observation","name":"XLM/USDC valued wallet subset and concentration","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"skill_ingestion","name":"GitHub skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-write-after-validation"},
@@ -170,6 +171,69 @@ struct FeatureQuery { resolution: Option<String>, lookback: Option<u32> }
 
 #[derive(Deserialize)]
 struct BacktestQuery { resolution: Option<String>, lookback: Option<u32> }
+
+async fn portfolio_observe(
+    State(s): State<Arc<AppState>>, h: HeaderMap
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let account_id = env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let account = s.market.account_snapshot(&account_id).await.map_err(|error| {
+        tracing::warn!(%error, "Portfolio account observation failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let market = s.market.xlm_usdc().await.map_err(|error| {
+        tracing::warn!(%error, "Portfolio market price retrieval failed"); StatusCode::BAD_GATEWAY
+    })?;
+    let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let mut xlm_balance = 0.0_f64;
+    let mut xlm_selling_liabilities = 0.0_f64;
+    let mut usdc_balance = 0.0_f64;
+    let mut usdc_selling_liabilities = 0.0_f64;
+    let mut unpriced_assets = Vec::new();
+    for balance in &account.balances {
+        let amount = balance.balance.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let selling = balance.selling_liabilities.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if balance.asset_type == "native" {
+            xlm_balance += amount;
+            xlm_selling_liabilities += selling;
+        } else if balance.asset_code.as_deref() == Some("USDC") && balance.asset_issuer.as_deref() == Some(USDC_ISSUER) {
+            usdc_balance += amount;
+            usdc_selling_liabilities += selling;
+        } else if amount > 0.0 {
+            unpriced_assets.push(json!({"asset_type":balance.asset_type,"asset_code":balance.asset_code,"asset_issuer":balance.asset_issuer,"balance":balance.balance}));
+        }
+    }
+    let xlm_value = xlm_balance * mid;
+    let usdc_value = usdc_balance;
+    let valued_total = xlm_value + usdc_value;
+    let xlm_weight_pct = if valued_total > 0.0 { xlm_value / valued_total * 100.0 } else { 0.0 };
+    let mut warnings = Vec::new();
+    if !unpriced_assets.is_empty() { warnings.push("Portfolio valuation is partial because non-XLM/USDC assets are not priced."); }
+    if xlm_weight_pct >= 80.0 { warnings.push("XLM concentration is at least 80 percent of the valued subset."); }
+    warnings.push("XLM unencumbered balance estimate does not subtract the required native reserve; do not treat it as spendable balance.");
+    let retrieved_at = account.retrieved_at_unix_ms as i64;
+    let portfolio = json!({
+        "schema_version":"1.0","account_id":account.account_id,"network":"stellar-mainnet",
+        "valuation_pair":"XLM/USDC","mid_price_usdc_per_xlm":mid,
+        "xlm_balance":xlm_balance,"xlm_selling_liabilities":xlm_selling_liabilities,
+        "xlm_unencumbered_before_reserve":(xlm_balance-xlm_selling_liabilities).max(0.0),
+        "xlm_value_usdc":xlm_value,"usdc_balance":usdc_balance,
+        "usdc_selling_liabilities":usdc_selling_liabilities,
+        "usdc_unencumbered":(usdc_balance-usdc_selling_liabilities).max(0.0),
+        "valued_subset_total_usdc":valued_total,"xlm_weight_pct_of_valued_subset":xlm_weight_pct,
+        "unpriced_assets":unpriced_assets,"valuation_coverage":if unpriced_assets.is_empty(){"complete_for_reported_balances"}else{"partial"},
+        "market_ledger":market.latest_ledger,"account_ledger":account.last_modified_ledger,
+        "retrieved_at_unix_ms":retrieved_at,"warnings":warnings,"authority":"read_only_no_signing"
+    });
+    let source_key = format!("{}:{}", account_id, retrieved_at);
+    let store = s.store.clone();
+    let saved = portfolio.clone();
+    tokio::task::spawn_blocking(move || store.record_evidence(
+        "portfolio.observation", "vesper_portfolio_observer", &source_key,
+        Some(retrieved_at), retrieved_at, &saved
+    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| { tracing::error!(%error, "portfolio evidence persistence failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(portfolio))
+}
 
 async fn wallet_observe(
     State(s): State<Arc<AppState>>, h: HeaderMap
@@ -511,6 +575,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/strategies/paper-backtest", get(paper_backtest))
         .route("/v1/strategies/walk-forward", get(walk_forward_backtest))
         .route("/v1/wallet/observe", get(wallet_observe))
+        .route("/v1/portfolio/observe", get(portfolio_observe))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))

@@ -42,7 +42,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 - `VESPER_SERVICE_NAME` (default `VESPER`)
 - `RUST_LOG` (default `info`)
 
-Candle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 7d (1m), 30d (5m), 90d (15m), and 365d (1h/1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
+Candle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 1d (1m), 6d (5m), 20d (15m), 80d (1h), and 365d (1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
 
 ## Development
 Requires stable Rust.

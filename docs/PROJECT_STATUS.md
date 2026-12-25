@@ -24,7 +24,7 @@
 - GET /v1/status — bearer-token protected.
 - GET /v1/capabilities — bearer-token protected.
 - GET /v1/market/xlm-usdc — bearer-token protected; reads Stellar Mainnet native XLM / Circle USDC order book and persists an audit event.
-- GET /v1/market/xlm-usdc/candles — bearer-token protected; fetches bounded Horizon trade aggregations for 1m/5m/15m/1h/1d/1w and persists normalized records with per-resolution watermarks.
+- GET /v1/market/xlm-usdc/candles — bearer-token protected; fetches bounded Horizon trade aggregations for 1m/5m/15m/1h/1d/1w and persists normalized records with per-resolution watermarks.\n- GET /v1/stellar/assets/scan — bearer-token protected; ingests one bounded page of Stellar asset metadata per request and resumes from a durable cursor.
 - POST /v1/events — bearer-token protected, append-only event record.
 - GET /v1/events — bearer-token protected, bounded recent event records.
 
@@ -50,7 +50,7 @@ Set `VESPER_API_TOKEN` directly in the runtime secret manager. When absent, priv
 ## Safety and capability status
 
 - Health, identity metadata, and internal SQLite event log are implemented.
-- A live order-book snapshot adapter and bounded historical trade-aggregation adapter are implemented in source. Candle retrieval persists normalized OHLCV-like records and per-resolution checkpoints; cross-venue prices, on-chain activity analytics, and research/evidence synthesis are not yet implemented.
+- A live order-book snapshot adapter, bounded historical trade-aggregation adapter, and resumable Stellar asset catalogue scanner are implemented in source. Candle retrieval persists normalized OHLCV-like records and per-resolution checkpoints; asset metadata is upserted with a durable paging cursor. Trade-level network-wide ingestion, liquidity-pool analytics, cross-venue prices, and research/evidence synthesis are not yet implemented.
 - Wallet observation, wallet signing, trade execution, autonomous scheduling, and external side-effecting actions remain unavailable or locked.
 - No wallet key, seed phrase, signing secret, or API token is stored in GitHub.
 - Authenticated event persistence against production has not been independently exercised using the secret token.

@@ -57,3 +57,8 @@ The proposed signer process, secret boundary, transaction envelope, validation r
 ## Isolated signer implementation contract
 
 The proposed signer process, secret boundary, transaction envelope, validation rules, and release gates are specified in docs/SIGNER_ARCHITECTURE.md. The signer is not implemented. The analysis runtime must never read the signing secret, and signing remains disabled until Testnet and adversarial validation are complete.
+
+
+## Global kill switch
+
+The global kill switch is a server-side runtime setting, defaults to active, and only the explicit case-insensitive value false disables it. Caller-supplied request fields cannot turn it off. Intent validation and risk evaluation combine caller inputs with this server-side state; signing and trade execution remain disabled regardless.

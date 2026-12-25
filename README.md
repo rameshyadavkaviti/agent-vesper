@@ -60,6 +60,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 ## Configuration
 - `PORT` (default 8080)
 - `VESPER_API_TOKEN` (required for private API routes)
+- `VESPER_KILL_SWITCH` (default `true`; only the literal value `false` disables the server-side kill switch)
 - `VESPER_DATA_DIR` (default `/data`)
 - `STELLAR_NETWORK` (default `mainnet`; this runtime currently rejects other networks)
 - `STELLAR_HORIZON_URL` (default `https://horizon.stellar.org`; preferred)
@@ -70,7 +71,7 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 The authenticated evidence endpoint returns the latest source-linked normalized observations. Candle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 1d (1m), 6d (5m), 20d (15m), 80d (1h), and 365d (1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
 
 ## Development
-Requires stable Rust.
+Requires stable Rust. Cargo.lock is committed and CI/Docker builds use locked dependency resolution.
 
 ```bash
 cargo fmt --all -- --check

@@ -90,6 +90,7 @@ async fn capabilities(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Js
             {"id":"health","name":"Service health","enabled":true,"stage":"operational","authority":"none"},
             {"id":"identity","name":"VESPER identity","enabled":true,"stage":"operational","authority":"none"},
             {"id":"audit_log","name":"Append-only operational event log","enabled":true,"stage":"operational","authority":"internal-write"},
+            {"id":"evidence_store","name":"Source-linked normalized evidence store","enabled":true,"stage":"implemented","authority":"internal-write-read"},
             {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
             {"id":"market_data","name":"XLM/USDC Stellar order-book snapshot","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -151,6 +152,26 @@ fn default_candle_limit() -> u32 { 2000 }
 
 #[derive(Deserialize)]
 struct AssetScanQuery { limit: Option<u32> }
+
+#[derive(Deserialize)]
+struct EvidenceQuery { #[serde(default = "default_evidence_limit")] limit: u32 }
+fn default_evidence_limit() -> u32 { 100 }
+
+async fn evidence(
+    State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EvidenceQuery>
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    if !(1..=200).contains(&q.limit) { return Err(StatusCode::BAD_REQUEST); }
+    let store = s.store.clone();
+    let rows = tokio::task::spawn_blocking(move || store.recent_evidence(q.limit))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "evidence query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let store = s.store.clone();
+    let count = tokio::task::spawn_blocking(move || store.evidence_count())
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| { tracing::error!(%error, "evidence count failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    Ok(Json(json!({"evidence":rows,"returned":rows.len(),"total":count,"limit":q.limit})))
+}
 
 async fn scan_stellar_assets(
     State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<AssetScanQuery>
@@ -272,6 +293,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
+        .route("/v1/evidence", get(evidence))
         .route("/v1/events", post(create_event).get(events))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;

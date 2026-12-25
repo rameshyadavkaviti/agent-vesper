@@ -62,6 +62,8 @@ The first release is complete only when read-only intelligence, durable evidence
 - Acceptance: each feature can be regenerated and traced to source records.
 
 ### Stage 5 — Research and analysis core
+- [x] Add deterministic 1h/1d/1w market-structure alignment and data-quality analysis from persisted candles.
+- [x] Persist analysis snapshots with evidence provenance and observe-only authority.
 - Combine market structure, on-chain activity, macro/news context, and public sentiment only when sources are available and timestamped.
 - Distinguish facts, estimates, hypotheses, and forecasts.
 - Require evidence citations/IDs for every material claim.

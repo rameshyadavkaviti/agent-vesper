@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use crate::market::{Candle, StellarAsset};
+use crate::market::{Candle, StellarAsset, StellarOperation};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
@@ -92,6 +92,44 @@ impl EventStore {
         Ok(event)
     }
 
+
+    pub fn operation_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row("SELECT cursor FROM stellar_scan_state WHERE stream='operations'", [], |r| r.get::<_, String>(0)).optional()
+    }
+
+    pub fn set_scan_cursor(&self, stream: &str, cursor: &str, scanned_at_ms: i64) -> rusqlite::Result<()> {
+        let db = self.connect()?;
+        db.execute(
+            "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES(?1,?2,?3) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+            params![stream,cursor,scanned_at_ms],
+        )?;
+        Ok(())
+    }
+
+    pub fn persist_operation_page(&self, records: &[StellarOperation], next_cursor: Option<&str>, scanned_at_ms: i64) -> rusqlite::Result<usize> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let mut changed = 0;
+        for record in records {
+            let payload = serde_json::to_value(record)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let encoded = serde_json::to_string(&payload)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            changed += tx.execute(
+                "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES('stellar.operation','stellar_horizon_operations',?1,NULL,?2,'1.0',?3,NULL) ON CONFLICT(source,source_key) DO UPDATE SET ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+                params![record.paging_token,scanned_at_ms,encoded],
+            )?;
+        }
+        if let Some(cursor) = next_cursor {
+            tx.execute(
+                "INSERT INTO stellar_scan_state(stream,cursor,updated_at_ms) VALUES('operations',?1,?2) ON CONFLICT(stream) DO UPDATE SET cursor=excluded.cursor,updated_at_ms=excluded.updated_at_ms",
+                params![cursor,scanned_at_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
 
     pub fn asset_scan_cursor(&self) -> rusqlite::Result<Option<String>> {
         let db = self.connect()?;

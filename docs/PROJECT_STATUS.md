@@ -23,7 +23,8 @@
 - GET /v1/identity — bearer-token protected.
 - GET /v1/status — bearer-token protected.
 - GET /v1/capabilities — bearer-token protected.
-- GET /v1/market/xlm-usdc — bearer-token protected; reads Stellar Mainnet native XLM / Circle USDC order book and persists an audit event.\n- GET /v1/market/xlm-usdc/candles — bearer-token protected; fetches bounded Horizon trade aggregations for 1m/5m/15m/1h/1d/1w and persists normalized records with per-resolution watermarks.
+- GET /v1/market/xlm-usdc — bearer-token protected; reads Stellar Mainnet native XLM / Circle USDC order book and persists an audit event.
+- GET /v1/market/xlm-usdc/candles — bearer-token protected; fetches bounded Horizon trade aggregations for 1m/5m/15m/1h/1d/1w and persists normalized records with per-resolution watermarks.
 - POST /v1/events — bearer-token protected, append-only event record.
 - GET /v1/events — bearer-token protected, bounded recent event records.
 
@@ -56,15 +57,14 @@ Set `VESPER_API_TOKEN` directly in the runtime secret manager. When absent, priv
 
 ## Not implemented or not verified
 
-No historical OHLCV pipeline, Stellar network scanner, wallet adapter, portfolio/risk engine, trading engine, strategy evaluation loop, cognitive model, LLM provider, semantic memory, or autonomous scheduler is claimed as implemented. A single wallet secret is not sufficient to safely activate trading; explicit risk limits, transaction construction checks, isolated signing, replay protection, idempotency, and a kill switch must be implemented and verified first.
+The bounded historical OHLCV-like candle pipeline is implemented in source but awaits fresh CI and production verification. Stellar network-wide scanning, wallet adapter, portfolio/risk engine, trading engine, strategy evaluation loop, cognitive model, LLM provider, semantic memory, and autonomous scheduler are not yet implemented. A single wallet secret is not sufficient to safely activate trading; explicit risk limits, transaction construction checks, isolated signing, replay protection, idempotency, and a kill switch must be implemented and verified first.
 
 ## Next priorities
 
-1. Strengthen market-data validation and configuration, without deploying.
-2. Add historical OHLCV retrieval and bounded incremental persistence for all supported analysis horizons.
-3. Add route-level integration tests and reproducible dependency locking.
-4. Build a normalized Stellar evidence store and incremental public-network scanner.
-5. Build market feature extraction, evidence-backed analysis, and risk/portfolio controls.
-6. Implement paper trading and forward evaluation before any live execution.
-7. Implement isolated wallet observation and transaction signing behind independent policy gates.
-8. Add an explicit operator-controlled activation checklist; the wallet secret must be the final credential step, not the only safety control.
+1. Add route-level integration tests and reproducible dependency locking.
+2. Verify candle pagination, late-update overlap, and watermark recovery under CI.
+3. Build a normalized Stellar evidence store and incremental public-network scanner.
+4. Build market feature extraction, evidence-backed analysis, and risk/portfolio controls.
+5. Implement paper trading and forward evaluation before any live execution.
+6. Implement isolated wallet observation and transaction signing behind independent policy gates.
+7. Add an explicit operator-controlled activation checklist; the wallet secret must be the final credential step, not the only safety control.

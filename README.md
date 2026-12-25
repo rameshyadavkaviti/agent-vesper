@@ -15,7 +15,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - SQLite event persistence on the persistent data volume; DB work runs off async request workers.
 - Read-only Stellar Mainnet XLM/USDC order-book endpoint using Circle-issued USDC; snapshots are audit-logged.
 - Bounded historical XLM/USDC trade aggregations for 1m, 5m, 15m, 1h, 1d, and 1w, persisted with deterministic upserts and per-resolution watermarks.
-- A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.\n- A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.\n- Deterministic market features: multi-period return, realized volatility, maximum drawdown, intrabar range, volumes, trade count, and data freshness.\n- A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.\n- A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting.
+- A resumable, one-page-per-request Stellar asset catalogue scanner with compact metadata persistence and a durable paging cursor.\n- A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.\n- Deterministic market features: multi-period return, realized volatility, maximum drawdown, intrabar range, volumes, trade count, and data freshness.\n- A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.\n- A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting.\n- A fail-closed hypothetical risk evaluator covering notional, exposure, daily loss, drawdown, spread, slippage, data freshness, and kill-switch state. It has no transaction authority.
 - Structured logs and explicit capability/authority reporting.
 - No wallet keys, seed phrases, signing, trading, or external financial side effects.
 
@@ -28,7 +28,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/capabilities` | Bearer token |
 | GET | `/v1/market/xlm-usdc` | Bearer token |
 | GET | `/v1/market/xlm-usdc/candles?resolution=1h` | Bearer token |
-| GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |\n| GET | `/v1/evidence?limit=100` | Bearer token |\n| GET | `/v1/market/xlm-usdc/features?resolution=1h&lookback=24` | Bearer token |\n| GET | `/v1/market/xlm-usdc/analysis` | Bearer token |\n| GET | `/v1/strategies/paper-backtest?resolution=1h&lookback=500` | Bearer token |
+| GET | `/v1/stellar/assets/scan?limit=200` | Bearer token |\n| GET | `/v1/evidence?limit=100` | Bearer token |\n| GET | `/v1/market/xlm-usdc/features?resolution=1h&lookback=24` | Bearer token |\n| GET | `/v1/market/xlm-usdc/analysis` | Bearer token |\n| GET | `/v1/strategies/paper-backtest?resolution=1h&lookback=500` | Bearer token |\n| GET | `/v1/risk/policy` | Bearer token |\n| POST | `/v1/risk/evaluate` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 

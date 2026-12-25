@@ -206,12 +206,13 @@ async fn portfolio_observe(
     let usdc_value = usdc_balance;
     let valued_total = xlm_value + usdc_value;
     if !xlm_value.is_finite() || !valued_total.is_finite() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
-    let valuation_coverage = if unpriced_assets.is_empty() { "complete_for_reported_balances" } else { "partial" };
+    let valuation_coverage = if unpriced_assets.is_empty() { "complete_for_returned_account_balances_only" } else { "partial" };
     let xlm_weight_pct = if valued_total > 0.0 { xlm_value / valued_total * 100.0 } else { 0.0 };
     let mut warnings = Vec::new();
     if !unpriced_assets.is_empty() { warnings.push("Portfolio valuation is partial because non-XLM/USDC assets are not priced."); }
     if xlm_weight_pct >= 80.0 { warnings.push("XLM concentration is at least 80 percent of the valued subset."); }
     warnings.push("XLM unencumbered balance estimate does not subtract the required native reserve; do not treat it as spendable balance.");
+    warnings.push("Valuation excludes claimable balances, liquidity-pool positions, Soroban positions, and off-chain holdings.");
     let retrieved_at = account.retrieved_at_unix_ms as i64;
     let portfolio = json!({
         "schema_version":"1.0","account_id":account.account_id,"network":"stellar-mainnet",

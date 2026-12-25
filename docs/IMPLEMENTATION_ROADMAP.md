@@ -54,6 +54,7 @@ The first release is complete only when read-only intelligence, durable evidence
 ### Stage 4 — Evidence and feature store
 - [x] Add versioned source-linked evidence records for candle and asset observations, with event/ingestion timestamps and provenance.
 - [x] Expose a bounded authenticated evidence query endpoint.
+- [x] Derive and persist deterministic returns, realized volatility, drawdown, range, volume, trade-count, and freshness features.
 - Separate raw observations from normalized facts, derived features, hypotheses, and decisions.
 - Track event time, ingestion time, source, confidence, freshness, and schema version.
 - Compute multi-horizon returns, realized volatility, volume/flow anomalies, spread/depth, liquidity concentration, and regime indicators.

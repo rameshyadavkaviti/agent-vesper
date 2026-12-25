@@ -171,3 +171,130 @@ mod tests {
         assert!(analyze(&crossed).is_err());
     }
 }
+
+#[derive(Debug, Deserialize)]
+struct AggregationPage {
+    #[serde(default)]
+    _links: AggregationLinks,
+    #[serde(default)]
+    _embedded: AggregationEmbedded,
+}
+#[derive(Debug, Default, Deserialize)]
+struct AggregationLinks { #[serde(default)] next: AggregationLink }
+#[derive(Debug, Default, Deserialize)]
+struct AggregationLink { #[serde(default)] href: String }
+#[derive(Debug, Default, Deserialize)]
+struct AggregationEmbedded { #[serde(default)] records: Vec<AggregationRecord> }
+
+#[derive(Debug, Deserialize)]
+struct AggregationRecord {
+    timestamp: i64,
+    trade_count: i64,
+    base_volume: String,
+    counter_volume: String,
+    open: String,
+    high: String,
+    low: String,
+    close: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Candle {
+    pub pair: &'static str,
+    pub resolution_ms: i64,
+    pub bucket_start_ms: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub base_volume_xlm: f64,
+    pub quote_volume_usdc: f64,
+    pub trade_count: i64,
+    pub source: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CandleResolution { pub name: &'static str, pub millis: i64, pub max_window_ms: i64 }
+
+impl CandleResolution {
+    pub fn parse(value: &str) -> Option<Self> {
+        let day = 86_400_000_i64;
+        match value {
+            "1m" => Some(Self { name: "1m", millis: 60_000, max_window_ms: 7 * day }),
+            "5m" => Some(Self { name: "5m", millis: 300_000, max_window_ms: 30 * day }),
+            "15m" => Some(Self { name: "15m", millis: 900_000, max_window_ms: 90 * day }),
+            "1h" => Some(Self { name: "1h", millis: 3_600_000, max_window_ms: 365 * day }),
+            "1d" => Some(Self { name: "1d", millis: day, max_window_ms: 365 * day }),
+            "1w" => Some(Self { name: "1w", millis: 7 * day, max_window_ms: 365 * day }),
+            _ => None,
+        }
+    }
+}
+
+impl MarketClient {
+    pub async fn trade_candles(
+        &self, resolution: CandleResolution, start_ms: i64, end_ms: i64
+    ) -> Result<Vec<Candle>, String> {
+        if start_ms < 0 || end_ms <= start_ms || end_ms - start_ms > resolution.max_window_ms {
+            return Err("Invalid or excessive candle time range".into());
+        }
+        let base = reqwest::Url::parse(&format!("{}/", self.horizon_url))
+            .map_err(|e| format!("Invalid Horizon URL: {e}"))?;
+        let mut url = base.join("trade_aggregations")
+            .map_err(|e| format!("Invalid Horizon aggregation URL: {e}"))?;
+        url.query_pairs_mut()
+            .append_pair("base_asset_type", "native")
+            .append_pair("counter_asset_type", "credit_alphanum4")
+            .append_pair("counter_asset_code", "USDC")
+            .append_pair("counter_asset_issuer", USDC_ISSUER)
+            .append_pair("resolution", &resolution.millis.to_string())
+            .append_pair("start_time", &start_ms.to_string())
+            .append_pair("end_time", &end_ms.to_string())
+            .append_pair("order", "asc")
+            .append_pair("limit", "200");
+        let mut candles = Vec::new();
+        for _ in 0..10 {
+            let response = self.http.get(url.clone()).send().await
+                .map_err(|e| format!("Horizon aggregation request: {e}"))?
+                .error_for_status().map_err(|e| format!("Horizon aggregation HTTP status: {e}"))?;
+            let page: AggregationPage = response.json().await
+                .map_err(|e| format!("Horizon aggregation JSON: {e}"))?;
+            for row in page._embedded.records {
+                let parse = |v: &str, field: &str| -> Result<f64, String> {
+                    let n = v.parse::<f64>().map_err(|e| format!("Invalid {field}: {e}"))?;
+                    if !n.is_finite() { return Err(format!("Non-finite {field}")); }
+                    Ok(n)
+                };
+                let open = parse(&row.open, "open")?;
+                let high = parse(&row.high, "high")?;
+                let low = parse(&row.low, "low")?;
+                let close = parse(&row.close, "close")?;
+                let base_volume = parse(&row.base_volume, "base_volume")?;
+                let quote_volume = parse(&row.counter_volume, "counter_volume")?;
+                if row.timestamp < start_ms || row.timestamp >= end_ms
+                    || row.trade_count < 1 || base_volume <= 0.0 || quote_volume < 0.0
+                    || low <= 0.0 || high < low || open < low || open > high
+                    || close < low || close > high {
+                    return Err("Invalid Horizon candle record".into());
+                }
+                candles.push(Candle {
+                    pair: "XLM/USDC", resolution_ms: resolution.millis,
+                    bucket_start_ms: row.timestamp, open, high, low, close,
+                    base_volume_xlm: base_volume, quote_volume_usdc: quote_volume,
+                    trade_count: row.trade_count, source: "stellar_horizon_trade_aggregations",
+                });
+                if candles.len() > 2_000 {
+                    return Err("Aggregation query exceeded the 2,000-record safety cap".into());
+                }
+            }
+            if page._links.next.href.is_empty() { break; }
+            let next = reqwest::Url::parse(&page._links.next.href)
+                .map_err(|e| format!("Invalid Horizon next link: {e}"))?;
+            if next.host_str() != base.host_str() || next.scheme() != base.scheme() {
+                return Err("Horizon pagination link changed origin".into());
+            }
+            url = next;
+        }
+        Ok(candles)
+    }
+}

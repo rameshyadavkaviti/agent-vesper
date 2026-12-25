@@ -24,6 +24,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.
 - A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting. Every result includes a gate that blocks live review until sample size, drawdown, out-of-sample, and signer criteria are met. A separate three-fold chronological walk-forward endpoint evaluates contiguous out-of-sample windows.
 - A fail-closed hypothetical risk evaluator covering notional, exposure, daily loss, drawdown, spread, slippage, data freshness, and kill-switch state. It has no transaction authority.
+- A transaction-intent validator for new XLM/USDC DEX offers that checks Mainnet, source account, exact issuer, notional, limit-price deviation, fee, time bounds, expiry, strategy/risk versions, and existing evidence IDs. It never signs or submits. Current portfolio coverage is deliberately marked incomplete, so this gate fails closed for signer review until full exposure accounting is implemented.
 - Public-key-only Stellar account observation using `STELLAR_ACCOUNT_PUBLIC_KEY`; account balances and liabilities are source-linked in the evidence store. No signing secret is read.
 - A partial-aware XLM/USDC portfolio valuation and concentration snapshot; non-XLM/USDC assets are reported as unpriced rather than assigned invented values.
 - Structured logs and explicit capability/authority reporting.
@@ -50,6 +51,7 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | POST | `/v1/risk/evaluate` | Bearer token |
 | GET | `/v1/wallet/observe` | Bearer token |
 | GET | `/v1/portfolio/observe` | Bearer token |
+| POST | `/v1/transactions/intent/validate` | Bearer token |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 

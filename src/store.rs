@@ -278,6 +278,49 @@ impl EventStore {
         rows.collect()
     }
 
+    pub fn evidence_bundle_is_fresh(&self, ids: &[i64], now_ms: i64, max_age_ms: i64) -> rusqlite::Result<bool> {
+        if ids.is_empty() || max_age_ms <= 0 { return Ok(false); }
+        let db = self.connect()?;
+        let mut has_portfolio = false;
+        let mut has_market = false;
+        for id in ids {
+            let row: Option<(String, i64, String)> = db.query_row(
+                "SELECT kind,ingested_at_ms,payload_json FROM evidence WHERE id=?1", [id],
+                |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+            ).optional()?;
+            let Some((kind, ingested_at_ms, payload_json)) = row else { return Ok(false); };
+            let age = now_ms.saturating_sub(ingested_at_ms);
+            if age < 0 || age > max_age_ms { return Ok(false); }
+            if kind == "portfolio.observation" {
+                let payload: serde_json::Value = serde_json::from_str(&payload_json)
+                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e)))?;
+                if payload.get("portfolio_complete_for_live_risk").and_then(|v| v.as_bool()) != Some(true) {
+                    return Ok(false);
+                }
+                has_portfolio = true;
+            }
+            if matches!(kind.as_str(), "market.analysis" | "market.features" | "market.snapshot") { has_market = true; }
+        }
+        Ok(has_portfolio && has_market)
+    }
+
+    pub fn record_evidence_once(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<bool> {
+        let encoded = serde_json::to_string(payload)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES(?1,?2,?3,?4,?5,'1.0',?6,NULL)",
+            params![kind,source,source_key,event_time_ms,ingested_at_ms,encoded],
+        )? == 1;
+        tx.execute(
+            "DELETE FROM evidence WHERE kind=?1 AND id NOT IN (SELECT id FROM evidence WHERE kind=?1 ORDER BY id DESC LIMIT 5000)",
+            [kind],
+        )?;
+        tx.commit()?;
+        Ok(inserted)
+    }
+
     pub fn record_evidence(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<()> {
         let encoded = serde_json::to_string(payload)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -364,4 +407,26 @@ mod tests {
         assert_eq!(events[0].id, created.id);
         assert_eq!(events[0].summary, "hello");
     }
+    #[test]
+    fn transaction_evidence_bundle_requires_fresh_complete_portfolio_and_market() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("evidence-gate.db"));
+        store.initialize().unwrap();
+        let now = 1_800_000_000_000_i64;
+        let portfolio = serde_json::json!({"portfolio_complete_for_live_risk":false});
+        let market = serde_json::json!({"pair":"XLM/USDC"});
+        store.record_evidence("portfolio.observation","test","portfolio",Some(now),now,&portfolio).unwrap();
+        store.record_evidence("market.analysis","test","market",Some(now),now,&market).unwrap();
+        let rows = store.recent_evidence(10).unwrap();
+        let portfolio_id = rows.iter().find(|r| r["kind"] == "portfolio.observation").unwrap()["id"].as_i64().unwrap();
+        let market_id = rows.iter().find(|r| r["kind"] == "market.analysis").unwrap()["id"].as_i64().unwrap();
+        assert!(!store.evidence_bundle_is_fresh(&[portfolio_id,market_id],now,120_000).unwrap());
+        let complete = serde_json::json!({"portfolio_complete_for_live_risk":true});
+        store.record_evidence("portfolio.observation","test","portfolio-complete",Some(now),now,&complete).unwrap();
+        let rows = store.recent_evidence(10).unwrap();
+        let portfolio_id = rows.iter().find(|r| r["kind"] == "portfolio.observation").unwrap()["id"].as_i64().unwrap();
+        let market_id = rows.iter().find(|r| r["kind"] == "market.analysis").unwrap()["id"].as_i64().unwrap();
+        assert!(store.evidence_bundle_is_fresh(&[portfolio_id,market_id],now,120_000).unwrap());
+    }
+
 }

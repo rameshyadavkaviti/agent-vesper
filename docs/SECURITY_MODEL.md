@@ -52,3 +52,8 @@ Adding a wallet secret is not sufficient to activate an autonomous trading agent
 ## Isolated signer implementation contract
 
 The proposed signer process, secret boundary, transaction envelope, validation rules, and release gates are specified in docs/SIGNER_ARCHITECTURE.md. The signer is not implemented. The analysis runtime must never read the signing secret, and signing remains disabled until Testnet and adversarial validation are complete.
+
+
+## Isolated signer implementation contract
+
+The proposed signer process, secret boundary, transaction envelope, validation rules, and release gates are specified in docs/SIGNER_ARCHITECTURE.md. The signer is not implemented. The analysis runtime must never read the signing secret, and signing remains disabled until Testnet and adversarial validation are complete.

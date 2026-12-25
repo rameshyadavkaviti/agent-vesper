@@ -187,6 +187,29 @@ impl EventStore {
         ).optional()
     }
 
+    pub fn latest_candles(&self, resolution_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM (SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 ORDER BY bucket_start_ms DESC LIMIT ?2) ORDER BY bucket_start_ms ASC")?;
+        let rows = stmt.query_map(params![resolution_ms,limit], |r| Ok(Candle {
+            pair: "XLM/USDC", resolution_ms, bucket_start_ms:r.get(0)?,
+            open:r.get(1)?, high:r.get(2)?, low:r.get(3)?, close:r.get(4)?,
+            base_volume_xlm:r.get(5)?, quote_volume_usdc:r.get(6)?, trade_count:r.get(7)?,
+            source: "stellar_horizon_trade_aggregations",
+        }))?;
+        rows.collect()
+    }
+
+    pub fn record_evidence(&self, kind: &str, source: &str, source_key: &str, event_time_ms: Option<i64>, ingested_at_ms: i64, payload: &serde_json::Value) -> rusqlite::Result<()> {
+        let encoded = serde_json::to_string(payload)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let db = self.connect()?;
+        db.execute(
+            "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES(?1,?2,?3,?4,?5,'1.0',?6,NULL) ON CONFLICT(source,source_key) DO UPDATE SET kind=excluded.kind,event_time_ms=excluded.event_time_ms,ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
+            params![kind,source,source_key,event_time_ms,ingested_at_ms,encoded],
+        )?;
+        Ok(())
+    }
+
     pub fn recent_candles(&self, resolution_ms: i64, start_ms: i64, end_ms: i64, limit: u32) -> rusqlite::Result<Vec<Candle>> {
         let db = self.connect()?;
         let mut stmt = db.prepare("SELECT bucket_start_ms,open,high,low,close,base_volume_xlm,quote_volume_usdc,trade_count FROM market_candles WHERE pair='XLM/USDC' AND resolution_ms=?1 AND bucket_start_ms>=?2 AND bucket_start_ms<?3 ORDER BY bucket_start_ms ASC LIMIT ?4")?;

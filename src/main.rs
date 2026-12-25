@@ -166,11 +166,12 @@ async fn evidence(
     let rows = tokio::task::spawn_blocking(move || store.recent_evidence(q.limit))
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(|error| { tracing::error!(%error, "evidence query failed"); StatusCode::SERVICE_UNAVAILABLE })?;
+    let returned = rows.len();
     let store = s.store.clone();
     let count = tokio::task::spawn_blocking(move || store.evidence_count())
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(|error| { tracing::error!(%error, "evidence count failed"); StatusCode::SERVICE_UNAVAILABLE })?;
-    Ok(Json(json!({"evidence":rows,"returned":rows.len(),"total":count,"limit":q.limit})))
+    Ok(Json(json!({"evidence":rows,"returned":returned,"total":count,"limit":q.limit})))
 }
 
 async fn scan_stellar_assets(

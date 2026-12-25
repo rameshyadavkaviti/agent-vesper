@@ -30,7 +30,8 @@
 - GET /v1/market/xlm-usdc/features — bearer-token protected; derives and persists deterministic returns, realized volatility, drawdown, intrabar range, volume, trade-count, and freshness features from stored candles.
 - GET /v1/market/xlm-usdc/analysis — bearer-token protected; produces a descriptive 1h/1d/1w alignment and data-quality assessment with observe-only authority.
 - GET /v1/strategies/paper-backtest — bearer-token protected; runs a deterministic 5/20 SMA paper backtest with next-candle execution and explicit fee/slippage assumptions.
-- GET /v1/risk/policy and POST /v1/risk/evaluate — expose provisional fail-closed risk limits and caller-supplied hypothetical checks; neither authorizes transactions.\n- GET /v1/wallet/observe — bearer-token protected; reads the account named by `STELLAR_ACCOUNT_PUBLIC_KEY`, persists a source-linked snapshot, and has no signing authority.
+- GET /v1/risk/policy and POST /v1/risk/evaluate — expose provisional fail-closed risk limits and caller-supplied hypothetical checks; neither authorizes transactions.
+- GET /v1/wallet/observe — bearer-token protected; reads the account named by `STELLAR_ACCOUNT_PUBLIC_KEY`, persists a source-linked snapshot, and has no signing authority.
 - POST /v1/events — bearer-token protected, append-only event record.
 - GET /v1/events — bearer-token protected, bounded recent event records.
 

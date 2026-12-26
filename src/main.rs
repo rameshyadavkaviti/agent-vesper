@@ -1216,6 +1216,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/transactions/intent/validate",
             post(validate_transaction_intent),
         )
+        .route("/v1/signer/status", get(signer_status))
+        .route("/v1/transactions/sign", post(sign_transaction))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))

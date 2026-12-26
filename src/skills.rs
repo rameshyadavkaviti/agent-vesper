@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
+    sync::{Arc, atomic::{AtomicUsize, Ordering}},
     time::{Duration, Instant},
 };
 
@@ -12,10 +13,17 @@ const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_TIMEOUT_MS: u64 = 5_000;
+const MAX_CONCURRENT_EXECUTIONS: usize = 4;
 
 #[derive(Clone)]
 pub struct SkillEngine {
     path: PathBuf,
+    active: Arc<AtomicUsize>,
+}
+
+struct ExecutionPermit(Arc<AtomicUsize>);
+impl Drop for ExecutionPermit {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::AcqRel); }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -56,7 +64,7 @@ pub struct SkillExecution {
 
 impl SkillEngine {
     pub fn new(path: PathBuf) -> rusqlite::Result<Self> {
-        let engine = Self { path };
+        let engine = Self { path, active: Arc::new(AtomicUsize::new(0)) };
         let db = engine.connect()?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS skills(
@@ -72,6 +80,16 @@ impl SkillEngine {
              );"
         )?;
         Ok(engine)
+    }
+    fn acquire(&self) -> Result<ExecutionPermit, String> {
+        let mut current = self.active.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_CONCURRENT_EXECUTIONS { return Err("skill_concurrency_limit_reached".into()); }
+            match self.active.compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Ok(ExecutionPermit(self.active.clone())),
+                Err(actual) => current = actual,
+            }
+        }
     }
     fn connect(&self) -> rusqlite::Result<Connection> {
         let db = Connection::open(&self.path)?;
@@ -171,6 +189,7 @@ impl SkillEngine {
         key: &str,
         input: &Value,
     ) -> Result<SkillExecution, String> {
+        let _permit = self.acquire()?;
         let started = Instant::now();
         if key.is_empty()
             || key.len() > 128

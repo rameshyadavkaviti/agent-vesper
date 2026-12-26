@@ -56,6 +56,30 @@ function makeRequest(overrides = {}) {
   };
 }
 
+test("signer refuses untrusted Horizon origins before opening the signer socket", async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "vesper-signer-origin-"));
+  const secretPath = join(dir, "secret");
+  const socketPath = join(dir, "signer.sock");
+  writeFileSync(secretPath, "SXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX");
+  const child = await import("node:child_process");
+  const proc = child.spawn(process.execPath, ["../index.mjs"], {
+    cwd: new URL(".", import.meta.url),
+    env: { ...process.env, VESPER_SIGNER_SECRET_FILE: secretPath, VESPER_SIGNER_SOCKET: socketPath,
+      STELLAR_HORIZON_URL: "https://horizon.stellar.org.attacker.example" },
+    stdio: "ignore"
+  });
+  const exitCode = await new Promise((resolve) => {
+    proc.once("error", () => resolve(-1));
+    proc.once("exit", (code) => resolve(code));
+  });
+  assert.equal(exitCode, 1);
+  assert.equal(readFileSync(secretPath, "utf8").length > 0, true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("signs a bounded XLM/USDC offer but never submits it", async () => {
   const { request, deps } = makeRequest();
   const result = await validateAndSignXdr(request, deps);

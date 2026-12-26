@@ -1440,7 +1440,10 @@ mod tests {
         assert!(validate_horizon_url("https://user@horizon.stellar.org").is_err());
         assert!(validate_horizon_url("https://horizon.stellar.org:8443").is_err());
         assert!(validate_horizon_url("https://horizon.stellar.org/proxy").is_err());
-        assert!(validate_horizon_url("https://horizon.stellar.org/?next=https://attacker.example").is_err());
+        assert!(
+            validate_horizon_url("https://horizon.stellar.org/?next=https://attacker.example")
+                .is_err()
+        );
     }
 
     #[test]

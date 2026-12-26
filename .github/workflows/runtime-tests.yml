@@ -34,7 +34,7 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
       - name: Ensure signer lockfile
-        run: if [ ! -f signer/package-lock.json ]; then npm install --package-lock-only --prefix signer; fi
+        run: npm install --package-lock-only --prefix signer
       - name: Install signer dependencies
         run: npm ci --prefix signer
       - name: Audit signer dependency tree

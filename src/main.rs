@@ -233,7 +233,11 @@ async fn capabilities(
             {"id":"identity","name":"VESPER identity","enabled":true,"stage":"operational","authority":"none"},
             {"id":"audit_log","name":"Append-only operational event log","enabled":true,"stage":"operational","authority":"internal-write"},
             {"id":"evidence_store","name":"Source-linked normalized evidence store","enabled":true,"stage":"implemented","authority":"internal-write-read"},
-            {"id":"skill_registry","name":"Versioned built-in Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},\n            {"id":"skill_runtime","name":"Allowlisted bounded Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},\n            {"id":"skill_registry","name":"Versioned Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},\n            {"id":"skill_runtime","name":"Allowlisted built-in Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},\n            {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
+            {"id":"skill_registry","name":"Versioned built-in Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},
+            {"id":"skill_runtime","name":"Allowlisted bounded Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},
+            {"id":"skill_registry","name":"Versioned Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},
+            {"id":"skill_runtime","name":"Allowlisted built-in Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},
+            {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
             {"id":"market_data","name":"XLM/USDC Stellar market data and historical candles","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_analysis","name":"Multi-timeframe descriptive analysis","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -1368,7 +1372,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))
-        .layer(DefaultBodyLimit::max(64 * 1024))\n        .with_state(state);
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     tracing::info!(port, "VESPER Rust runtime listening");
     axum::serve(listener, app)

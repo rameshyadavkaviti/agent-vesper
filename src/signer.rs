@@ -39,3 +39,17 @@ impl SignerClient {
         }).await.map_err(|_| "signer request timed out".to_string())?
     }
 
+
+    pub async fn status(&self) -> Result<Value, String> {
+        self.request(&serde_json::json!({"command":"status"})).await
+    }
+
+    pub async fn sign(&self, intent: &Value, transaction_xdr: &str) -> Result<Value, String> {
+        self.request(&serde_json::json!({
+            "command":"sign",
+            "network":"mainnet",
+            "intent":intent,
+            "transaction_xdr":transaction_xdr
+        })).await
+    }
+}

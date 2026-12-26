@@ -28,7 +28,7 @@ Review scope: PR #7 isolated signer and the initial built-in Skill registry/runt
 - No transaction submission capability.
 
 ## Findings and residual risk
-- **Signer CI must be green before merge or activation.** The previous Node CI failure was an amount/price comparison mismatch caused by floating-point tolerance at Stellar's 7-decimal amount precision. Comparison now rounds amount to stroops and price to 1e-8 units before matching. This is a proposed fix until CI confirms it.
+- **Signer CI must be green before merge or activation.** The previous Node CI failure surfaced as an amount/price comparison mismatch before the notional-limit assertion. Comparison now normalizes amount to Stellar stroops and price to 1e-8 units before matching. This is a targeted correction; CI confirmation is still pending.
 - **Signer idempotency cache is process-local.** Rust evidence records signed intent/hash, but the signer cache itself does not survive restart. Do not retry signing blindly after an uncertain response. Durable signer-side idempotency and reconciliation are required before enabling signing in production.
 - **Signer lifecycle supervision is basic.** A signer exit should fail closed because socket requests fail, but restart policy and readiness monitoring should be validated in the deployment environment.
 - **Skill timeout is cooperative.** It checks elapsed time after the built-in handler returns; it cannot preempt a blocking handler. Current `core.ping` is bounded and trivial. Do not add blocking or untrusted handlers until cancellable execution or process isolation exists.

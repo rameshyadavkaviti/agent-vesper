@@ -62,3 +62,8 @@ The proposed signer process, secret boundary, transaction envelope, validation r
 ## Global kill switch
 
 The global kill switch is a server-side runtime setting, defaults to active, and only the explicit case-insensitive value false disables it. Caller-supplied request fields cannot turn it off. Intent validation and risk evaluation combine caller inputs with this server-side state; signing and trade execution remain disabled regardless.
+
+
+## Implemented isolated signer process
+
+The Rust runtime communicates with a Node signer over a permission-restricted Unix socket. The entrypoint writes the signing secret only to an ephemeral file owned by the signer OS user, removes the secret from the shell environment, and starts the signer with a clean environment. The Rust runtime process never receives the secret. The signer validates the XDR, source, Mainnet passphrase, offer pair/issuer, fee, sequence, time bounds, notional, and live order-book deviation. It signs only; it has no transaction submission client. The global kill switch and complete-portfolio evidence gate block signing by default.

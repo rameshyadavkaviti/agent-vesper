@@ -1,7 +1,7 @@
 name: VESPER Rust CI
 on:
   push:
-    branches: [main]
+    branches: [main, "vesper/**"]
   pull_request:
 permissions:
   contents: read
@@ -22,6 +22,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
       - name: Apply rustfmt
         run: cargo fmt --all
       - name: Ensure dependency lockfile
@@ -30,19 +33,29 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Ensure signer lockfile
+        run: npm install --package-lock-only --prefix signer
+      - name: Install signer dependencies
+        run: npm ci --prefix signer
+      - name: Audit signer dependency tree
+        run: |
+          npm audit --json --prefix signer > /tmp/vesper-npm-audit.json || true
+          node -e 'const r=require("/tmp/vesper-npm-audit.json"); console.log(JSON.stringify(r.vulnerabilities || {}, null, 2))'
+      - name: Test isolated signer
+        run: npm test --prefix signer
       - name: Release build
         run: cargo build --release --locked
       - name: Commit generated Cargo.lock
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
           git fetch origin "${GITHUB_HEAD_REF}"
-          if git cat-file -e "FETCH_HEAD:Cargo.lock" 2>/dev/null; then exit 0; fi
-          if ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+          git add -u
+          if ! git cat-file -e "FETCH_HEAD:Cargo.lock" 2>/dev/null; then git add Cargo.lock; fi
+          if ! git cat-file -e "FETCH_HEAD:signer/package-lock.json" 2>/dev/null; then git add signer/package-lock.json; fi
+          if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -u
-            git add Cargo.lock
-            git commit -m 'build: lock Rust dependencies and apply rustfmt'
+            git commit -m 'build: lock Rust and signer dependencies'
             git rebase FETCH_HEAD
             git push origin "HEAD:${GITHUB_HEAD_REF}"
           fi
@@ -50,6 +63,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: cargo-lock
-          path: Cargo.lock
+          path: |
+            Cargo.lock
+            signer/package-lock.json
           if-no-files-found: error
           retention-days: 1

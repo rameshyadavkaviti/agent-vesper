@@ -1,12 +1,14 @@
 mod market;
 mod risk;
+mod signer;
+mod skills;
 mod store;
 mod strategy;
 mod tx_policy;
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::{HeaderMap, StatusCode, header},
     routing::{get, post},
 };
@@ -14,6 +16,8 @@ use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use signer::SignerClient;
+use skills::{SkillEngine, SkillManifest};
 use std::{env, sync::Arc, time::Instant};
 use store::EventStore;
 use subtle::ConstantTimeEq;
@@ -26,6 +30,8 @@ struct AppState {
     store: EventStore,
     market: MarketClient,
     kill_switch_active: bool,
+    signer: SignerClient,
+    skills: SkillEngine,
     started: Instant,
 }
 
@@ -106,6 +112,89 @@ fn valid_event(event: &NewEvent) -> bool {
         )
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillEnableRequest {
+    skill_id: String,
+    version: String,
+    enabled: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillExecuteRequest {
+    skill_id: String,
+    version: String,
+    idempotency_key: String,
+    input: Value,
+}
+
+async fn skills_list(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let items = s
+        .skills
+        .list()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({"skills":items})))
+}
+async fn skills_register(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(m): Json<SkillManifest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    s.skills.register(&m).map_err(|e| {
+        tracing::warn!(error=%e,"skill registration rejected");
+        StatusCode::BAD_REQUEST
+    })?;
+    Ok(Json(
+        json!({"registered":true,"skill_id":m.id,"version":m.version,"enabled":false}),
+    ))
+}
+async fn skills_enable(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(req): Json<SkillEnableRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    s.skills
+        .set_enabled(&req.skill_id, &req.version, req.enabled)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(Json(
+        json!({"updated":true,"skill_id":req.skill_id,"version":req.version,"enabled":req.enabled}),
+    ))
+}
+async fn skills_execute(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(req): Json<SkillExecuteRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let result = s
+        .skills
+        .execute(
+            &req.skill_id,
+            &req.version,
+            &req.idempotency_key,
+            &req.input,
+        )
+        .map_err(|e| {
+            tracing::warn!(error=%e,"skill execution rejected");
+            if e == "skill_version_not_found" {
+                StatusCode::NOT_FOUND
+            } else if e == "skill_disabled" {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+        })?;
+    Ok(Json(
+        serde_json::to_value(result).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    ))
+}
+
 async fn root() -> Json<Value> {
     Json(json!({"service":"VESPER","runtime":"online","health":"/health"}))
 }
@@ -127,8 +216,8 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation"],
-        "capabilities_disabled":["research","wallet_signing","trade_execution","skill_ingestion","scheduler"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation","skill_registry","skill_runtime"],
+        "capabilities_disabled":["research","wallet_signing","trade_execution","scheduler"],
         "financial_execution":"locked","kill_switch_active":s.kill_switch_active,"wallet_connected":false
     })))
 }
@@ -144,6 +233,8 @@ async fn capabilities(
             {"id":"identity","name":"VESPER identity","enabled":true,"stage":"operational","authority":"none"},
             {"id":"audit_log","name":"Append-only operational event log","enabled":true,"stage":"operational","authority":"internal-write"},
             {"id":"evidence_store","name":"Source-linked normalized evidence store","enabled":true,"stage":"implemented","authority":"internal-write-read"},
+            {"id":"skill_registry","name":"Versioned built-in Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},
+            {"id":"skill_runtime","name":"Allowlisted bounded Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},
             {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
             {"id":"market_data","name":"XLM/USDC Stellar market data and historical candles","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -161,7 +252,7 @@ async fn capabilities(
             {"id":"transaction_intent_validation","name":"XLM/USDC transaction intent validation","enabled":true,"stage":"implemented","authority":"validation-only-no-signing"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
-            {"id":"skill_ingestion","name":"GitHub skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-write-after-validation"},
+            {"id":"skill_discovery","name":"GitHub Skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-read-only"},
             {"id":"scheduler","name":"Scheduled autonomous workflows","enabled":false,"stage":"planned","authority":"bounded-by-policy"},
             {"id":"external_actions","name":"External side-effecting actions","enabled":false,"stage":"locked","authority":"explicit-approval-required"}
         ]
@@ -257,6 +348,113 @@ struct FeatureQuery {
 struct BacktestQuery {
     resolution: Option<String>,
     lookback: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SignRequest {
+    intent: TransactionIntent,
+    transaction_xdr: String,
+}
+
+async fn signer_status(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    match s.signer.status().await {
+        Ok(status) => Ok(Json(
+            json!({"available":true,"signer":status,"submission":"disabled"}),
+        )),
+        Err(_) => Ok(Json(
+            json!({"available":false,"signing":"unavailable","submission":"disabled"}),
+        )),
+    }
+}
+
+async fn sign_transaction(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(request): Json<SignRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    if s.kill_switch_active {
+        return Err(StatusCode::LOCKED);
+    }
+    let expected_source =
+        env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let market = s
+        .market
+        .xlm_usdc()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
+    let validation = validate_intent(
+        &request.intent,
+        &expected_source,
+        mid,
+        now,
+        &RiskPolicy::default(),
+    );
+    if !validation.valid_for_signer_review {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let store = s.store.clone();
+    let evidence_ids = request.intent.evidence_ids.clone();
+    let complete = tokio::task::spawn_blocking(move || {
+        store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if !complete {
+        return Err(StatusCode::LOCKED);
+    }
+    let intent =
+        serde_json::to_value(&request.intent).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let signed = s
+        .signer
+        .sign(&intent, &request.transaction_xdr)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "isolated signer rejected or unavailable");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    if signed.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let audit = json!({
+        "intent_id":request.intent.intent_id,
+        "transaction_hash":signed.get("transaction_hash"),
+        "signer_public_key":signed.get("signer_public_key"),
+        "sequence":signed.get("sequence"),
+        "signed_at_unix_ms":now,
+        "submitted":false
+    });
+    let store = s.store.clone();
+    let intent_id = request.intent.intent_id.clone();
+    let inserted = tokio::task::spawn_blocking(move || {
+        store.record_evidence_once(
+            "transaction.signed",
+            "vesper_isolated_signer",
+            &intent_id,
+            Some(now),
+            now,
+            &audit,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if !inserted {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(Json(
+        json!({"signed":signed,"submitted":false,"execution_authority":"signing only; submission disabled"}),
+    ))
 }
 
 async fn validate_transaction_intent(
@@ -1105,8 +1303,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse::<u16>()?;
     let data_dir = env::var("VESPER_DATA_DIR").unwrap_or_else(|_| "/data".into());
     std::fs::create_dir_all(&data_dir)?;
-    let store = EventStore::new(std::path::PathBuf::from(data_dir).join("vesper.sqlite3"));
+    let database_path = std::path::PathBuf::from(data_dir).join("vesper.sqlite3");
+    let store = EventStore::new(database_path.clone());
     store.initialize()?;
+    let skills = SkillEngine::new(database_path)?;
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
     if !network.eq_ignore_ascii_case("mainnet") {
         return Err(format!(
@@ -1123,12 +1323,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty());
+    let signer = SignerClient::new(std::path::PathBuf::from(
+        env::var("VESPER_SIGNER_SOCKET")
+            .unwrap_or_else(|_| "/run/vesper-signer/signer.sock".into()),
+    ));
     let state = Arc::new(AppState {
         token,
         service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
         store,
         market,
         kill_switch_active,
+        signer,
+        skills,
         started: Instant::now(),
     });
     let app = Router::new()
@@ -1156,9 +1362,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/transactions/intent/validate",
             post(validate_transaction_intent),
         )
+        .route("/v1/skills", get(skills_list).post(skills_register))
+        .route("/v1/skills/enable", post(skills_enable))
+        .route("/v1/skills/execute", post(skills_execute))
+        .route("/v1/signer/status", get(signer_status))
+        .route("/v1/transactions/sign", post(sign_transaction))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))
+        .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     tracing::info!(port, "VESPER Rust runtime listening");

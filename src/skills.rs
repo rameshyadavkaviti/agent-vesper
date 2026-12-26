@@ -326,9 +326,14 @@ mod tests {
             .execute("example.ping", "1.0.0", "k1", &json!({"x":1}))
             .unwrap();
         assert!(!a.replayed);
-        assert!(e.execute("example.ping", "1.0.0", "k1", &json!({"x":1})).unwrap().replayed);
+        assert!(
+            e.execute("example.ping", "1.0.0", "k1", &json!({"x":1}))
+                .unwrap()
+                .replayed
+        );
         assert_eq!(
-            e.execute("different.skill", "1.0.0", "k1", &json!({"x":1})).unwrap_err(),
+            e.execute("different.skill", "1.0.0", "k1", &json!({"x":1}))
+                .unwrap_err(),
             "idempotency_key_reused_with_different_request"
         );
         let b = e

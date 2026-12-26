@@ -57,16 +57,16 @@ function makeRequest(overrides = {}) {
 }
 
 test("signer refuses untrusted Horizon origins before opening the signer socket", async () => {
+  const { Keypair } = await import("@stellar/stellar-sdk/base");
   const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
+  const { spawn } = await import("node:child_process");
   const dir = mkdtempSync(join(tmpdir(), "vesper-signer-origin-"));
   const secretPath = join(dir, "secret");
   const socketPath = join(dir, "signer.sock");
-  writeFileSync(secretPath, "SXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX");
-  const child = await import("node:child_process");
-  const proc = child.spawn(process.execPath, ["../index.mjs"], {
-    cwd: new URL(".", import.meta.url),
+  writeFileSync(secretPath, Keypair.random().secret());
+  const proc = spawn(process.execPath, [new URL("../index.mjs", import.meta.url).pathname], {
     env: { ...process.env, VESPER_SIGNER_SECRET_FILE: secretPath, VESPER_SIGNER_SOCKET: socketPath,
       STELLAR_HORIZON_URL: "https://horizon.stellar.org.attacker.example" },
     stdio: "ignore"
@@ -79,7 +79,6 @@ test("signer refuses untrusted Horizon origins before opening the signer socket"
   assert.equal(readFileSync(secretPath, "utf8").length > 0, true);
   rmSync(dir, { recursive: true, force: true });
 });
-
 test("signs a bounded XLM/USDC offer but never submits it", async () => {
   const { request, deps } = makeRequest();
   const result = await validateAndSignXdr(request, deps);

@@ -25,20 +25,25 @@ impl SignerClient {
                 return Err("signer request exceeded limit".into());
             }
             encoded.push(b'\n');
-            stream.write_all(&encoded).await
+            stream
+                .write_all(&encoded)
+                .await
                 .map_err(|e| format!("signer request write failed: {e}"))?;
             let reader = BufReader::new(stream);
             let mut limited = reader.take(120_001);
             let mut line = Vec::new();
-            limited.read_until(b'\n', &mut line).await
+            limited
+                .read_until(b'\n', &mut line)
+                .await
                 .map_err(|e| format!("signer response read failed: {e}"))?;
             if line.len() > 120_000 || !line.ends_with(b"\n") {
                 return Err("signer response exceeded limit or was incomplete".into());
             }
             serde_json::from_slice(&line).map_err(|e| format!("invalid signer response: {e}"))
-        }).await.map_err(|_| "signer request timed out".to_string())?
+        })
+        .await
+        .map_err(|_| "signer request timed out".to_string())?
     }
-
 
     pub async fn status(&self) -> Result<Value, String> {
         self.request(&serde_json::json!({"command":"status"})).await
@@ -50,6 +55,7 @@ impl SignerClient {
             "network":"mainnet",
             "intent":intent,
             "transaction_xdr":transaction_xdr
-        })).await
+        }))
+        .await
     }
 }

@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::{AtomicUsize, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -23,7 +26,9 @@ pub struct SkillEngine {
 
 struct ExecutionPermit(Arc<AtomicUsize>);
 impl Drop for ExecutionPermit {
-    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::AcqRel); }
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -64,7 +69,10 @@ pub struct SkillExecution {
 
 impl SkillEngine {
     pub fn new(path: PathBuf) -> rusqlite::Result<Self> {
-        let engine = Self { path, active: Arc::new(AtomicUsize::new(0)) };
+        let engine = Self {
+            path,
+            active: Arc::new(AtomicUsize::new(0)),
+        };
         let db = engine.connect()?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS skills(
@@ -84,8 +92,15 @@ impl SkillEngine {
     fn acquire(&self) -> Result<ExecutionPermit, String> {
         let mut current = self.active.load(Ordering::Acquire);
         loop {
-            if current >= MAX_CONCURRENT_EXECUTIONS { return Err("skill_concurrency_limit_reached".into()); }
-            match self.active.compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Acquire) {
+            if current >= MAX_CONCURRENT_EXECUTIONS {
+                return Err("skill_concurrency_limit_reached".into());
+            }
+            match self.active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
                 Ok(_) => return Ok(ExecutionPermit(self.active.clone())),
                 Err(actual) => current = actual,
             }
@@ -321,7 +336,9 @@ mod tests {
     fn runtime_enforces_process_concurrency_quota() {
         let d = tempfile::tempdir().unwrap();
         let e = SkillEngine::new(d.path().join("skills.db")).unwrap();
-        let permits: Vec<_> = (0..MAX_CONCURRENT_EXECUTIONS).map(|_| e.acquire().unwrap()).collect();
+        let permits: Vec<_> = (0..MAX_CONCURRENT_EXECUTIONS)
+            .map(|_| e.acquire().unwrap())
+            .collect();
         assert!(e.acquire().is_err());
         drop(permits);
         assert!(e.acquire().is_ok());

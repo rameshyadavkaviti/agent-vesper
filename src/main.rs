@@ -1,9 +1,9 @@
 mod market;
 mod risk;
+mod signer;
 mod store;
 mod strategy;
 mod tx_policy;
-mod signer;
 
 use axum::{
     Json, Router,
@@ -15,11 +15,11 @@ use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use signer::SignerClient;
 use std::{env, sync::Arc, time::Instant};
 use store::EventStore;
 use subtle::ConstantTimeEq;
 use tx_policy::{TransactionIntent, validate_intent};
-use signer::SignerClient;
 
 #[derive(Clone)]
 struct AppState {
@@ -263,39 +263,81 @@ struct BacktestQuery {
 }
 
 #[derive(Debug, Deserialize)]
-struct SignRequest { intent: TransactionIntent, transaction_xdr: String }
+struct SignRequest {
+    intent: TransactionIntent,
+    transaction_xdr: String,
+}
 
-async fn signer_status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+async fn signer_status(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     match s.signer.status().await {
-        Ok(status) => Ok(Json(json!({"available":true,"signer":status,"submission":"disabled"}))),
-        Err(_) => Ok(Json(json!({"available":false,"signing":"unavailable","submission":"disabled"}))),
+        Ok(status) => Ok(Json(
+            json!({"available":true,"signer":status,"submission":"disabled"}),
+        )),
+        Err(_) => Ok(Json(
+            json!({"available":false,"signing":"unavailable","submission":"disabled"}),
+        )),
     }
 }
 
 async fn sign_transaction(
-    State(s): State<Arc<AppState>>, h: HeaderMap, Json(request): Json<SignRequest>
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(request): Json<SignRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    if s.kill_switch_active { return Err(StatusCode::LOCKED); }
-    let expected_source = env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let market = s.market.xlm_usdc().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if s.kill_switch_active {
+        return Err(StatusCode::LOCKED);
+    }
+    let expected_source =
+        env::var("STELLAR_ACCOUNT_PUBLIC_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let market = s
+        .market
+        .xlm_usdc()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
     let mid = market.mid_price.ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
-    let validation = validate_intent(&request.intent, &expected_source, mid, now, &RiskPolicy::default());
-    if !validation.valid_for_signer_review { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
+    let validation = validate_intent(
+        &request.intent,
+        &expected_source,
+        mid,
+        now,
+        &RiskPolicy::default(),
+    );
+    if !validation.valid_for_signer_review {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
     let store = s.store.clone();
     let evidence_ids = request.intent.evidence_ids.clone();
-    let complete = tokio::task::spawn_blocking(move || store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000))
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    if !complete { return Err(StatusCode::LOCKED); }
-    let intent = serde_json::to_value(&request.intent).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let signed = s.signer.sign(&intent, &request.transaction_xdr).await.map_err(|error| {
-        tracing::warn!(%error, "isolated signer rejected or unavailable"); StatusCode::SERVICE_UNAVAILABLE
-    })?;
-    if signed.get("ok").and_then(Value::as_bool) != Some(true) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let complete = tokio::task::spawn_blocking(move || {
+        store.evidence_bundle_is_fresh(&evidence_ids, now, 120_000)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if !complete {
+        return Err(StatusCode::LOCKED);
+    }
+    let intent =
+        serde_json::to_value(&request.intent).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let signed = s
+        .signer
+        .sign(&intent, &request.transaction_xdr)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "isolated signer rejected or unavailable");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    if signed.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
     let audit = json!({
         "intent_id":request.intent.intent_id,
         "transaction_hash":signed.get("transaction_hash"),
@@ -306,12 +348,25 @@ async fn sign_transaction(
     });
     let store = s.store.clone();
     let intent_id = request.intent.intent_id.clone();
-    let inserted = tokio::task::spawn_blocking(move || store.record_evidence_once(
-        "transaction.signed", "vesper_isolated_signer", &intent_id, Some(now), now, &audit
-    )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-      .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    if !inserted { return Err(StatusCode::CONFLICT); }
-    Ok(Json(json!({"signed":signed,"submitted":false,"execution_authority":"signing only; submission disabled"})))
+    let inserted = tokio::task::spawn_blocking(move || {
+        store.record_evidence_once(
+            "transaction.signed",
+            "vesper_isolated_signer",
+            &intent_id,
+            Some(now),
+            now,
+            &audit,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if !inserted {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(Json(
+        json!({"signed":signed,"submitted":false,"execution_authority":"signing only; submission disabled"}),
+    ))
 }
 
 async fn validate_transaction_intent(
@@ -1179,7 +1234,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty());
     let signer = SignerClient::new(std::path::PathBuf::from(
-        env::var("VESPER_SIGNER_SOCKET").unwrap_or_else(|_| "/run/vesper-signer/signer.sock".into()),
+        env::var("VESPER_SIGNER_SOCKET")
+            .unwrap_or_else(|_| "/run/vesper-signer/signer.sock".into()),
     ));
     let state = Arc::new(AppState {
         token,

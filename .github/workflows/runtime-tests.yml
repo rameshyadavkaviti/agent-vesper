@@ -1,7 +1,7 @@
 name: VESPER Rust CI
 on:
   push:
-    branches: [main]
+    branches: [main, "vesper/**"]
   pull_request:
 permissions:
   contents: read

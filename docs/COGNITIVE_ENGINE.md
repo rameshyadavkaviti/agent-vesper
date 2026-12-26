@@ -1,6 +1,6 @@
 # VESPER Cognitive Knowledge and Adaptation Engine
 
-**Status:** IN PROGRESS — first implementation slice is in source; CI verification is pending.
+**Status:** VERIFIED — GitHub Actions run 181 passed for the implementation and CI-fix commits.
 **Scope:** Authenticated, persistent knowledge ingestion, goal-directed retrieval, and evaluator-linked experience memory.
 **Authority:** Context and recommendations only. This engine cannot change the risk policy, enable Skills, execute a Skill, sign, submit, or trade.
 
@@ -108,7 +108,7 @@ Allowed evidence tiers are `primary`, `official`, `peer_reviewed`, `secondary`, 
 
 ## Verification and acceptance criteria
 
-Rust tests cover document provenance and supersession, idempotency, secret rejection, evaluator-signal requirements, financial-learning refusal, Skill retrieval ranking, and a four-query retrieval fixture. CI prints precision at 1, recall at 5, and elapsed time for that fixture.
+Rust tests cover document provenance and supersession, idempotency, secret rejection, evaluator-signal requirements, financial-learning refusal, Skill retrieval ranking, and a four-query retrieval fixture. Run 181 passed formatting, Clippy, all 33 Rust tests, signer tests, and the release build. The fixture measured precision at 1 = 1.00, recall at 5 = 1.00, and 8.03 ms for four queries on the GitHub runner. This is a small deterministic retrieval fixture, not evidence of financial performance improvement.
 
 Acceptance for this slice:
 

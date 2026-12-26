@@ -1,6 +1,6 @@
 # VESPER Cognitive Architecture Specification
 
-**Status:** IN PROGRESS — knowledge ingestion, retrieval, and signal-linked experience memory are implemented in source; CI verification is pending.
+**Status:** IN PROGRESS — knowledge ingestion, retrieval, and signal-linked experience memory are verified; broader cognition capabilities remain in progress.
 **Version:** 0.2  
 **Scope:** Integrated intelligence and decision-support architecture; first vertical slice is read-only Stellar asset assessment.
 

@@ -118,3 +118,13 @@ Scope: HTTP API, Horizon trust boundary, isolated signer, Skill runtime, CI perm
 - The Horizon-origin restrictions and regression tests are isolated from `main`.
 - Signing remains disabled by the default kill switch and no transaction submission capability exists.
 - No live secrets, wallets, or credentials were accessed or changed.
+
+
+### Additional lower-severity control corrections implemented on the security branch
+
+#### MEDIUM — Skill idempotency key was not bound to the Skill identity
+**Evidence:** The SQLite replay lookup selected by idempotency key alone and compared only the serialized input. A caller could reuse a successful key with a different Skill ID/version and receive the previously stored result labelled as the new requested Skill.
+
+**Remediation implemented:** Replay now requires an exact match on Skill ID, version, and canonical serialized input. A collision across identity/version or input is rejected. Skill identity and version lengths are validated before the lookup.
+
+**Verification:** Pending branch CI.

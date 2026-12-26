@@ -53,9 +53,9 @@ All endpoints require the existing bearer-token authorization:
 - Only `core.ping` is implemented. It is a safe runtime probe, not a market or trading skill.
 - JSON Schema support is intentionally narrow; the current contract is object-only rather than a general schema interpreter.
 - Timeout enforcement is cooperative and cannot preempt a blocking Rust handler. Future handlers must be async/cancellable or isolated in a separately supervised process before using long-running or untrusted workloads.
-- Global per-process concurrency and memory quotas are not yet implemented. Current handler allowlist and 64 KiB input/output caps constrain the first built-in handler; do not add expensive handlers until scheduler-level quotas and cancellation are implemented.
+- A process-wide cap of four concurrent executions and 64 KiB input/output caps are implemented. This is not a hard memory quota; do not add memory-intensive handlers until process isolation and OS-level limits exist.
 - Skills do not receive wallet secrets, signer access, or transaction submission authority.
 - Mainnet data access must be read-only unless a separately reviewed capability is introduced. Testnet is not a prerequisite for this architecture.
 
 ## Required tests
-Manifest validation, immutable version uniqueness, disabled-by-default behavior, enable/disable, exact version selection, permission/handler denial, input/output bounds, timeout behavior, persistent idempotency, conflicting idempotency reuse, authorization, and API error mapping.
+Manifest validation, immutable version uniqueness, disabled-by-default behavior, enable/disable, exact version selection, permission/handler denial, input/output bounds, timeout behavior, concurrency saturation, persistent idempotency, conflicting idempotency reuse, authorization, and API error mapping.

@@ -20,6 +20,9 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 - A paginated liquidity-pool catalogue scanner that stores pool reserves, shares, fee tiers, trustline counts, and ledger metadata as source-linked evidence.
 - Bounded retention: up to 20k candle rows per resolution, 100k candle evidence rows, 50k global operations, 20k daily asset snapshots, 20k ledger-versioned pool snapshots, and 5k rows per derived evidence kind.
 - A normalized evidence store linking candles and Stellar asset metadata to source IDs, event/ingestion times, and versioned payloads.
+- A persistent cognitive store in the same SQLite database: append-only outcome episodes, versioned knowledge documents with provenance, and retrieval over the existing Skill registry.
+- Goal-directed context assembly that returns relevant evidence, prior evaluator-linked outcomes, enabled and disabled Skill versions, and a bounded fast-path or deliberate-review recommendation. It does not execute the recommended Skill.
+- Outcome-driven Skill ranking uses a smoothed prior and only caller-reported outcomes linked to an evaluator signal. Strategy/financial learning remains disabled until realized outcomes can be reconciled against an authoritative ledger.
 - Deterministic market features: multi-period return, realized volatility, maximum drawdown, intrabar range, volumes, trade count, and data freshness.
 - A descriptive 1h/1d/1w market-structure analysis that persists its evidence and explicitly has no trade authority.
 - A deterministic 5/20 SMA long-only paper backtest with next-candle execution, fee/slippage assumptions, drawdown and separate realized/unrealized P&L reporting. Every result includes a gate that blocks live review until sample size, drawdown, out-of-sample, and signer criteria are met. A separate three-fold chronological walk-forward endpoint evaluates contiguous out-of-sample windows.
@@ -43,6 +46,10 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/stellar/operations/scan?limit=200` | Bearer token |
 | GET | `/v1/stellar/liquidity-pools/scan?limit=200` | Bearer token |
 | GET | `/v1/evidence?limit=100` | Bearer token |
+| GET | `/v1/skills` | Bearer token |
+| POST | `/v1/skills` | Bearer token; new versions disabled |
+| POST | `/v1/skills/enable` | Bearer token |
+| POST | `/v1/skills/execute` | Bearer token; allowlisted handlers only |
 | GET | `/v1/market/xlm-usdc/features?resolution=1h&lookback=24` | Bearer token |
 | GET | `/v1/market/xlm-usdc/analysis` | Bearer token |
 | GET | `/v1/strategies/paper-backtest?resolution=1h&lookback=500` | Bearer token |
@@ -52,6 +59,10 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/wallet/observe` | Bearer token |
 | GET | `/v1/portfolio/observe` | Bearer token |
 | POST | `/v1/transactions/intent/validate` | Bearer token |
+| POST | `/v1/cognition/knowledge` | Bearer token |
+| POST | `/v1/cognition/recall` | Bearer token |
+| POST | `/v1/cognition/experiences` | Bearer token |
+| GET | `/v1/cognition/metrics` | Bearer token |
 | GET | `/v1/signer/status` | Bearer token |
 | POST | `/v1/transactions/sign` | Bearer token; locked by default |
 | POST | `/v1/events` | Bearer token |
@@ -73,6 +84,11 @@ Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Wi
 
 The authenticated evidence endpoint returns the latest source-linked normalized observations. Candle requests default to the saved per-resolution watermark with a two-bucket overlap for late updates. An explicit `start_time` or `end_time` (Unix milliseconds) can request a bounded historical window. Maximum request windows are 1d (1m), 6d (5m), 20d (15m), 80d (1h), and 365d (1d/1w). Empty trade intervals are not synthesized. The public SDF Horizon archive may retain only about one year of history.
 
+## Cognitive knowledge and learning
+`POST /v1/cognition/knowledge` ingests a bounded document with a stable source ID, version, URI, evidence tier, source timestamp, confidence, and optional superseded document ID. Replays are idempotent. Revisions are append-only and retrieval hides a superseded revision while retaining its audit history. `POST /v1/cognition/recall` assembles relevant knowledge chunks, signal-linked past outcomes, and Skill candidates for a goal. Skill versions remain disabled until explicitly enabled, and only the existing handler allowlist can execute. A `fast_path_candidate` is a retrieval recommendation, not an execution or authority grant.
+
+`POST /v1/cognition/experiences` records success, failure, or abstention only when the caller provides an evaluator type and signal ID. Those values are caller-reported and are not independently validated by this service. A deterministic reflection is retained with the episode; reported outcomes modestly adjust Skill retrieval ranking with a smoothed prior. Task families beginning with `finance.` are rejected until VESPER can reconcile outcomes from an authoritative ledger. No backtest result is treated as realized performance. See [docs/COGNITIVE_ENGINE.md](docs/COGNITIVE_ENGINE.md) for request shapes, limits, and evaluation criteria.
+
 ## Development
 Requires stable Rust. Cargo.lock is committed and CI/Docker builds use locked dependency resolution.
 
@@ -84,4 +100,4 @@ cargo run
 ```
 
 ## Safety and status
-Historical XLM/USDC candle retrieval and the read-only order-book adapter are implemented in source but await fresh CI and production verification. Network-wide Stellar ingestion, evidence synthesis, risk analysis, and adaptive evaluation remain planned. Wallet signing, trading, transfers, and irreversible actions remain locked behind separate transaction-specific authorization. Rust is selected for type safety and predictable resource control; it does not replace evidence, testing, or sound decision-making.
+The cognitive knowledge and feedback slice is implemented in source and awaits CI verification. Its retrieval benchmark checks held-out queries against a fixed fixture; it does not establish financial performance gains. The runtime has no autonomous scheduler, model provider, semantic embedding service, generated-code sandbox, or ledger-reconciled strategy learner. Wallet signing, trading, transfers, and irreversible actions remain locked behind separate transaction-specific authorization. Rust is selected for type safety and predictable resource control; it does not replace evidence, testing, or sound decision-making.

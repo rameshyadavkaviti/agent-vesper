@@ -1,3 +1,4 @@
+mod cognition;
 mod market;
 mod risk;
 mod signer;
@@ -13,6 +14,7 @@ use axum::{
     routing::{get, post},
 };
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
+use cognition::{CognitionEngine, ExperienceInput, KnowledgeDocument};
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,6 +34,7 @@ struct AppState {
     kill_switch_active: bool,
     signer: SignerClient,
     skills: SkillEngine,
+    cognition: CognitionEngine,
     started: Instant,
 }
 
@@ -128,6 +131,108 @@ struct SkillExecuteRequest {
     input: Value,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CognitionRecallRequest {
+    query: String,
+    #[serde(default = "default_cognition_limit")]
+    limit: usize,
+}
+fn default_cognition_limit() -> usize {
+    8
+}
+
+fn cognition_error_status(error: &str) -> StatusCode {
+    if error.starts_with("storage:") {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    }
+}
+
+async fn cognition_knowledge_ingest(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(document): Json<KnowledgeDocument>,
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let cognition = s.cognition.clone();
+    let result = tokio::task::spawn_blocking(move || cognition.ingest(document))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::warn!(%error, "knowledge ingestion rejected");
+            cognition_error_status(&error)
+        })?;
+    let status = if result.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    let payload = serde_json::to_value(result).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((status, Json(payload)))
+}
+
+async fn cognition_recall(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(request): Json<CognitionRecallRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let cognition = s.cognition.clone();
+    let context = tokio::task::spawn_blocking(move || cognition.recall(&request.query, request.limit))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::warn!(%error, "cognitive recall failed");
+            cognition_error_status(&error)
+        })?;
+    Ok(Json(
+        serde_json::to_value(context).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    ))
+}
+
+async fn cognition_record_experience(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(input): Json<ExperienceInput>,
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let cognition = s.cognition.clone();
+    let result = tokio::task::spawn_blocking(move || cognition.record_experience(input))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::warn!(%error, "experience recording rejected");
+            cognition_error_status(&error)
+        })?;
+    let status = if result.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    let payload = serde_json::to_value(result).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((status, Json(payload)))
+}
+
+async fn cognition_metrics(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let cognition = s.cognition.clone();
+    let metrics = tokio::task::spawn_blocking(move || cognition.metrics())
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "cognitive metrics query failed");
+            cognition_error_status(&error)
+        })?;
+    Ok(Json(
+        serde_json::to_value(metrics).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    ))
+}
+
 async fn skills_list(
     State(s): State<Arc<AppState>>,
     h: HeaderMap,
@@ -216,7 +321,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation","skill_registry","skill_runtime"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation","skill_registry","skill_runtime","cognitive_knowledge","signal_linked_experience_memory","goal_retrieval"],
         "capabilities_disabled":["research","wallet_signing","trade_execution","scheduler"],
         "financial_execution":"locked","kill_switch_active":s.kill_switch_active,"wallet_connected":false
     })))
@@ -235,6 +340,9 @@ async fn capabilities(
             {"id":"evidence_store","name":"Source-linked normalized evidence store","enabled":true,"stage":"implemented","authority":"internal-write-read"},
             {"id":"skill_registry","name":"Versioned built-in Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},
             {"id":"skill_runtime","name":"Allowlisted bounded Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},
+            {"id":"cognitive_knowledge","name":"Versioned provenance-aware knowledge ingestion and retrieval","enabled":true,"stage":"implemented","authority":"authenticated-internal-memory"},
+            {"id":"signal_linked_experience_memory","name":"Outcome memory linked to caller-supplied evaluator signals","enabled":true,"stage":"implemented","authority":"authenticated-internal-memory"},
+            {"id":"goal_retrieval","name":"Goal-directed knowledge and enabled Skill context assembly","enabled":true,"stage":"implemented","authority":"recommendation-only-no-execution"},
             {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
             {"id":"market_data","name":"XLM/USDC Stellar market data and historical candles","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -1307,6 +1415,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = EventStore::new(database_path.clone());
     store.initialize()?;
     let skills = SkillEngine::new(database_path)?;
+    let cognition = CognitionEngine::new(database_path)?;
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
     if !network.eq_ignore_ascii_case("mainnet") {
         return Err(format!(
@@ -1335,6 +1444,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         kill_switch_active,
         signer,
         skills,
+        cognition,
         started: Instant::now(),
     });
     let app = Router::new()
@@ -1365,12 +1475,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/skills", get(skills_list).post(skills_register))
         .route("/v1/skills/enable", post(skills_enable))
         .route("/v1/skills/execute", post(skills_execute))
+        .route("/v1/cognition/knowledge", post(cognition_knowledge_ingest))
+        .route("/v1/cognition/recall", post(cognition_recall))
+        .route("/v1/cognition/experiences", post(cognition_record_experience))
+        .route("/v1/cognition/metrics", get(cognition_metrics))
         .route("/v1/signer/status", get(signer_status))
         .route("/v1/transactions/sign", post(sign_transaction))
         .route("/v1/risk/policy", get(risk_policy))
         .route("/v1/risk/evaluate", post(risk_evaluate))
         .route("/v1/events", post(create_event).get(events))
-        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(DefaultBodyLimit::max(512 * 1024))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     tracing::info!(port, "VESPER Rust runtime listening");

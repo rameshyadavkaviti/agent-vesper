@@ -32,7 +32,7 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked -- --nocapture
       - name: Ensure signer lockfile
         run: npm install --package-lock-only --prefix signer
       - name: Install signer dependencies

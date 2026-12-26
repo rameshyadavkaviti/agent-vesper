@@ -110,7 +110,7 @@ impl SkillEngine {
         let m:SkillManifest=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
         if encoded_input.len()>m.max_input_bytes || encoded_input.len()>MAX_INPUT_BYTES { return Err("skill_input_too_large".into()); }
         if !input.is_object() { return Err("skill_input_must_be_object".into()); }
-        let digest=format!("{:x}", simple_hash(&encoded_input));
+        let digest=String::from_utf8(encoded_input.clone()).map_err(|e|e.to_string())?;
         if let Some((old_hash,result))=db.query_row("SELECT input_hash,result_json FROM skill_executions WHERE idempotency_key=?1",[key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().map_err(|e|e.to_string())? {
             if old_hash!=digest { return Err("idempotency_key_reused_with_different_input".into()); }
             return Ok(SkillExecution{skill_id:id.into(),version:version.into(),idempotency_key:key.into(),result:serde_json::from_str(&result).map_err(|e|e.to_string())?,replayed:true,duration_ms:started.elapsed().as_millis()});
@@ -123,10 +123,6 @@ impl SkillEngine {
         Ok(SkillExecution{skill_id:id.into(),version:version.into(),idempotency_key:key.into(),result,replayed:false,duration_ms:started.elapsed().as_millis()})
     }
 }
-fn simple_hash(bytes:&[u8])->u64 { // stable FNV-1a digest for idempotency conflict detection
-    bytes.iter().fold(0xcbf29ce484222325u64,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3))
-}
-
 #[cfg(test)]
 mod tests {
  use super::*;

@@ -318,6 +318,15 @@ mod tests {
         );
     }
     #[test]
+    fn runtime_enforces_process_concurrency_quota() {
+        let d = tempfile::tempdir().unwrap();
+        let e = SkillEngine::new(d.path().join("skills.db")).unwrap();
+        let permits: Vec<_> = (0..MAX_CONCURRENT_EXECUTIONS).map(|_| e.acquire().unwrap()).collect();
+        assert_eq!(e.acquire().unwrap_err(), "skill_concurrency_limit_reached");
+        drop(permits);
+        assert!(e.acquire().is_ok());
+    }
+    #[test]
     fn manifest_rejects_untrusted_handlers_and_permissions() {
         let mut m = manifest();
         m.handler = "shell.exec".into();

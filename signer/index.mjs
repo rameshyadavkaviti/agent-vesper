@@ -171,7 +171,15 @@ function start() {
   }
   const network = process.env.STELLAR_NETWORK || "mainnet";
   if (network !== "mainnet") throw new Error("signer_network_must_be_mainnet");
-  const horizonUrl = (process.env.STELLAR_HORIZON_URL || "https://horizon.stellar.org").replace(/\/$/, "");
+  const configuredHorizonUrl = process.env.STELLAR_HORIZON_URL || "https://horizon.stellar.org";
+  const parsedHorizonUrl = new URL(configuredHorizonUrl);
+  if (parsedHorizonUrl.protocol !== "https:"
+    || !["horizon.stellar.org", "horizon-testnet.stellar.org"].includes(parsedHorizonUrl.hostname)
+    || parsedHorizonUrl.port || parsedHorizonUrl.username || parsedHorizonUrl.password
+    || parsedHorizonUrl.pathname !== "/" || parsedHorizonUrl.search || parsedHorizonUrl.hash) {
+    throw new Error("untrusted_horizon_origin");
+  }
+  const horizonUrl = parsedHorizonUrl.origin;
   const socketPath = process.env.VESPER_SIGNER_SOCKET || "/run/vesper-signer/signer.sock";
   mkdirSync(dirname(socketPath), { recursive: true });
   rmSync(socketPath, { force: true });

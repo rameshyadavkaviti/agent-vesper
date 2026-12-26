@@ -67,6 +67,23 @@ struct Health {
     service: String,
 }
 
+fn validate_horizon_url(value: &str) -> Result<(), &'static str> {
+    let url = reqwest::Url::parse(value).map_err(|_| "invalid_horizon_url")?;
+    let host = url.host_str().ok_or("invalid_horizon_host")?;
+    if url.scheme() != "https"
+        || !matches!(host, "horizon.stellar.org" | "horizon-testnet.stellar.org")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err("untrusted_horizon_origin");
+    }
+    Ok(())
+}
+
 fn parse_kill_switch(value: Option<&str>) -> bool {
     !matches!(value, Some(v) if v.eq_ignore_ascii_case("false"))
 }
@@ -1317,6 +1334,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let horizon_url = env::var("STELLAR_HORIZON_URL")
         .or_else(|_| env::var("VESPER_HORIZON_URL"))
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
+    // Horizon supplies market evidence and signer reference data. Accept only
+    // the canonical Stellar HTTPS origins; never follow caller-controlled hosts.
+    validate_horizon_url(&horizon_url)?;
     let market = MarketClient::new(horizon_url)?;
     let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
     let token = env::var("VESPER_API_TOKEN")
@@ -1409,6 +1429,23 @@ mod tests {
         };
         assert!(!valid_event(&e));
     }
+    #[test]
+    fn horizon_endpoint_requires_trusted_https_origin() {
+        assert!(validate_horizon_url("https://horizon.stellar.org").is_ok());
+        assert!(validate_horizon_url("https://horizon.stellar.org/").is_ok());
+        assert!(validate_horizon_url("https://horizon-testnet.stellar.org").is_ok());
+        assert!(validate_horizon_url("http://horizon.stellar.org").is_err());
+        assert!(validate_horizon_url("https://attacker.example").is_err());
+        assert!(validate_horizon_url("https://horizon.stellar.org.attacker.example").is_err());
+        assert!(validate_horizon_url("https://user@horizon.stellar.org").is_err());
+        assert!(validate_horizon_url("https://horizon.stellar.org:8443").is_err());
+        assert!(validate_horizon_url("https://horizon.stellar.org/proxy").is_err());
+        assert!(
+            validate_horizon_url("https://horizon.stellar.org/?next=https://attacker.example")
+                .is_err()
+        );
+    }
+
     #[test]
     fn global_kill_switch_defaults_to_active_and_requires_explicit_false() {
         assert!(parse_kill_switch(None));

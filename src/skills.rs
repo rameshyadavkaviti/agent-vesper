@@ -214,6 +214,9 @@ impl SkillEngine {
         {
             return Err("invalid_idempotency_key".into());
         }
+        if id.is_empty() || id.len() > 80 || version.is_empty() || version.len() > 32 {
+            return Err("invalid_skill_identity".into());
+        }
         let encoded_input = serde_json::to_vec(input).map_err(|e| e.to_string())?;
         let db = self.connect().map_err(|e| e.to_string())?;
         let (raw, enabled): (String, bool) = db
@@ -236,17 +239,17 @@ impl SkillEngine {
             return Err("skill_input_must_be_object".into());
         }
         let digest = String::from_utf8(encoded_input.clone()).map_err(|e| e.to_string())?;
-        if let Some((old_hash, result)) = db
+        if let Some((old_skill, old_version, old_hash, result)) = db
             .query_row(
-                "SELECT input_hash,result_json FROM skill_executions WHERE idempotency_key=?1",
+                "SELECT skill_id,version,input_hash,result_json FROM skill_executions WHERE idempotency_key=?1",
                 [key],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?
         {
-            if old_hash != digest {
-                return Err("idempotency_key_reused_with_different_input".into());
+            if old_skill != id || old_version != version || old_hash != digest {
+                return Err("idempotency_key_reused_with_different_request".into());
             }
             return Ok(SkillExecution {
                 skill_id: id.into(),
@@ -323,6 +326,16 @@ mod tests {
             .execute("example.ping", "1.0.0", "k1", &json!({"x":1}))
             .unwrap();
         assert!(!a.replayed);
+        assert!(
+            e.execute("example.ping", "1.0.0", "k1", &json!({"x":1}))
+                .unwrap()
+                .replayed
+        );
+        assert_eq!(
+            e.execute("different.skill", "1.0.0", "k1", &json!({"x":1}))
+                .unwrap_err(),
+            "idempotency_key_reused_with_different_request"
+        );
         let b = e
             .execute("example.ping", "1.0.0", "k1", &json!({"x":1}))
             .unwrap();

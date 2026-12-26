@@ -1414,7 +1414,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_path = std::path::PathBuf::from(data_dir).join("vesper.sqlite3");
     let store = EventStore::new(database_path.clone());
     store.initialize()?;
-    let skills = SkillEngine::new(database_path)?;
+    let skills = SkillEngine::new(database_path.clone())?;
     let cognition = CognitionEngine::new(database_path)?;
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
     if !network.eq_ignore_ascii_case("mainnet") {

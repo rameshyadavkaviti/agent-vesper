@@ -225,7 +225,7 @@ impl CognitionEngine {
         validate_document(&document)?;
         let encoded_document = serde_json::to_string(&document).map_err(|_| "invalid_knowledge_document")?;
         let mut db = self.connect().map_err(storage_error)?;
-        let mut db_tx = db
+        let db_tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage_error)?;
 
@@ -676,7 +676,7 @@ impl CognitionEngine {
         let encoded = serde_json::to_string(&input).map_err(|_| "invalid_experience")?;
         let reflection = reflection_for(&input.task_family, input.skill_id.as_deref(), &input.outcome);
         let mut db = self.connect().map_err(storage_error)?;
-        let mut db_tx = db
+        let db_tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage_error)?;
 

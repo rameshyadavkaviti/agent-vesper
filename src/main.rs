@@ -1,6 +1,7 @@
 mod market;
 mod risk;
 mod signer;
+mod skills;
 mod store;
 mod strategy;
 mod tx_policy;
@@ -16,6 +17,7 @@ use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use signer::SignerClient;
+use skills::{SkillEngine, SkillManifest};
 use std::{env, sync::Arc, time::Instant};
 use store::EventStore;
 use subtle::ConstantTimeEq;
@@ -29,6 +31,7 @@ struct AppState {
     market: MarketClient,
     kill_switch_active: bool,
     signer: SignerClient,
+    skills: SkillEngine,
     started: Instant,
 }
 
@@ -107,6 +110,37 @@ fn valid_event(event: &NewEvent) -> bool {
             event.outcome.as_str(),
             "observed" | "success" | "failure" | "warning" | "unknown"
         )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillEnableRequest { skill_id: String, version: String, enabled: bool }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillExecuteRequest { skill_id: String, version: String, idempotency_key: String, input: Value }
+
+async fn skills_list(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let items=s.skills.list().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({"skills":items})))
+}
+async fn skills_register(State(s): State<Arc<AppState>>, h: HeaderMap, Json(m): Json<SkillManifest>) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    s.skills.register(&m).map_err(|e| { tracing::warn!(error=%e,"skill registration rejected"); StatusCode::BAD_REQUEST })?;
+    Ok(Json(json!({"registered":true,"skill_id":m.id,"version":m.version,"enabled":false})))
+}
+async fn skills_enable(State(s): State<Arc<AppState>>, h: HeaderMap, Json(req): Json<SkillEnableRequest>) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    s.skills.set_enabled(&req.skill_id,&req.version,req.enabled).map_err(|_|StatusCode::NOT_FOUND)?;
+    Ok(Json(json!({"updated":true,"skill_id":req.skill_id,"version":req.version,"enabled":req.enabled})))
+}
+async fn skills_execute(State(s): State<Arc<AppState>>, h: HeaderMap, Json(req): Json<SkillExecuteRequest>) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let result=s.skills.execute(&req.skill_id,&req.version,&req.idempotency_key,&req.input).map_err(|e| {
+        tracing::warn!(error=%e,"skill execution rejected");
+        if e=="skill_version_not_found" { StatusCode::NOT_FOUND } else if e=="skill_disabled" { StatusCode::CONFLICT } else { StatusCode::UNPROCESSABLE_ENTITY }
+    })?;
+    Ok(Json(serde_json::to_value(result).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
 }
 
 async fn root() -> Json<Value> {
@@ -1215,8 +1249,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse::<u16>()?;
     let data_dir = env::var("VESPER_DATA_DIR").unwrap_or_else(|_| "/data".into());
     std::fs::create_dir_all(&data_dir)?;
-    let store = EventStore::new(std::path::PathBuf::from(data_dir).join("vesper.sqlite3"));
+    let database_path = std::path::PathBuf::from(data_dir).join("vesper.sqlite3");
+    let store = EventStore::new(database_path.clone());
     store.initialize()?;
+    let skills = SkillEngine::new(database_path)?;
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
     if !network.eq_ignore_ascii_case("mainnet") {
         return Err(format!(
@@ -1244,6 +1280,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         market,
         kill_switch_active,
         signer,
+        skills,
         started: Instant::now(),
     });
     let app = Router::new()
@@ -1271,6 +1308,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/transactions/intent/validate",
             post(validate_transaction_intent),
         )
+        .route("/v1/skills", get(skills_list).post(skills_register))
+        .route("/v1/skills/enable", post(skills_enable))
+        .route("/v1/skills/execute", post(skills_execute))
         .route("/v1/signer/status", get(signer_status))
         .route("/v1/transactions/sign", post(sign_transaction))
         .route("/v1/risk/policy", get(risk_policy))

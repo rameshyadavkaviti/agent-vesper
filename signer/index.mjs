@@ -103,7 +103,8 @@ export async function validateAndSignXdr(request, deps) {
   const intendedAmount = Number(intent.amount_xlm);
   const intendedPrice = Number(intent.price_usdc_per_xlm);
   if (!Number.isFinite(amountXlm) || amountXlm <= 0 || !Number.isFinite(price) || price <= 0 || !Number.isFinite(intendedAmount) || intendedAmount <= 0 || !Number.isFinite(intendedPrice) || intendedPrice <= 0) throw new Error("invalid_offer_amount_or_price");
-  if (Math.abs(amountXlm - intendedAmount) > 0.0000001 || Math.abs(price - intendedPrice) > 0.00000001) {
+  if (Math.round(amountXlm * 10_000_000) !== Math.round(intendedAmount * 10_000_000)
+    || Math.round(price * 100_000_000) !== Math.round(intendedPrice * 100_000_000)) {
     throw new Error("intent_offer_parameters_mismatch");
   }
   const notional = amountXlm * price;

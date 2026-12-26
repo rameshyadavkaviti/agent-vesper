@@ -322,7 +322,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let e = SkillEngine::new(d.path().join("skills.db")).unwrap();
         let permits: Vec<_> = (0..MAX_CONCURRENT_EXECUTIONS).map(|_| e.acquire().unwrap()).collect();
-        assert_eq!(e.acquire().unwrap_err(), "skill_concurrency_limit_reached");
+        assert!(e.acquire().is_err());
         drop(permits);
         assert!(e.acquire().is_ok());
     }

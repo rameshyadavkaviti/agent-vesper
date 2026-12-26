@@ -37,6 +37,10 @@ jobs:
         run: if [ ! -f signer/package-lock.json ]; then npm install --package-lock-only --prefix signer; fi
       - name: Install signer dependencies
         run: npm ci --prefix signer
+      - name: Audit signer dependency tree
+        run: |
+          npm audit --json --prefix signer > /tmp/vesper-npm-audit.json || true
+          node -e 'const r=require("/tmp/vesper-npm-audit.json"); console.log(JSON.stringify(r.vulnerabilities || {}, null, 2))'
       - name: Test isolated signer
         run: npm test --prefix signer
       - name: Release build

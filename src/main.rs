@@ -114,33 +114,85 @@ fn valid_event(event: &NewEvent) -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SkillEnableRequest { skill_id: String, version: String, enabled: bool }
+struct SkillEnableRequest {
+    skill_id: String,
+    version: String,
+    enabled: bool,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SkillExecuteRequest { skill_id: String, version: String, idempotency_key: String, input: Value }
+struct SkillExecuteRequest {
+    skill_id: String,
+    version: String,
+    idempotency_key: String,
+    input: Value,
+}
 
-async fn skills_list(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+async fn skills_list(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    let items=s.skills.list().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    let items = s
+        .skills
+        .list()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     Ok(Json(json!({"skills":items})))
 }
-async fn skills_register(State(s): State<Arc<AppState>>, h: HeaderMap, Json(m): Json<SkillManifest>) -> Result<Json<Value>, StatusCode> {
+async fn skills_register(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(m): Json<SkillManifest>,
+) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    s.skills.register(&m).map_err(|e| { tracing::warn!(error=%e,"skill registration rejected"); StatusCode::BAD_REQUEST })?;
-    Ok(Json(json!({"registered":true,"skill_id":m.id,"version":m.version,"enabled":false})))
-}
-async fn skills_enable(State(s): State<Arc<AppState>>, h: HeaderMap, Json(req): Json<SkillEnableRequest>) -> Result<Json<Value>, StatusCode> {
-    authorize(&h, s.token.as_deref())?;
-    s.skills.set_enabled(&req.skill_id,&req.version,req.enabled).map_err(|_|StatusCode::NOT_FOUND)?;
-    Ok(Json(json!({"updated":true,"skill_id":req.skill_id,"version":req.version,"enabled":req.enabled})))
-}
-async fn skills_execute(State(s): State<Arc<AppState>>, h: HeaderMap, Json(req): Json<SkillExecuteRequest>) -> Result<Json<Value>, StatusCode> {
-    authorize(&h, s.token.as_deref())?;
-    let result=s.skills.execute(&req.skill_id,&req.version,&req.idempotency_key,&req.input).map_err(|e| {
-        tracing::warn!(error=%e,"skill execution rejected");
-        if e=="skill_version_not_found" { StatusCode::NOT_FOUND } else if e=="skill_disabled" { StatusCode::CONFLICT } else { StatusCode::UNPROCESSABLE_ENTITY }
+    s.skills.register(&m).map_err(|e| {
+        tracing::warn!(error=%e,"skill registration rejected");
+        StatusCode::BAD_REQUEST
     })?;
-    Ok(Json(serde_json::to_value(result).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
+    Ok(Json(
+        json!({"registered":true,"skill_id":m.id,"version":m.version,"enabled":false}),
+    ))
+}
+async fn skills_enable(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(req): Json<SkillEnableRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    s.skills
+        .set_enabled(&req.skill_id, &req.version, req.enabled)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(Json(
+        json!({"updated":true,"skill_id":req.skill_id,"version":req.version,"enabled":req.enabled}),
+    ))
+}
+async fn skills_execute(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(req): Json<SkillExecuteRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let result = s
+        .skills
+        .execute(
+            &req.skill_id,
+            &req.version,
+            &req.idempotency_key,
+            &req.input,
+        )
+        .map_err(|e| {
+            tracing::warn!(error=%e,"skill execution rejected");
+            if e == "skill_version_not_found" {
+                StatusCode::NOT_FOUND
+            } else if e == "skill_disabled" {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+        })?;
+    Ok(Json(
+        serde_json::to_value(result).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    ))
 }
 
 async fn root() -> Json<Value> {

@@ -26,7 +26,11 @@ function makeRequest(overrides = {}) {
     risk_policy_version: "0.1.0",
     evidence_ids: [1, 2]
   };
-  Object.assign(intent, {\n    amount_xlm: overrides.amount || intent.amount_xlm,\n    price_usdc_per_xlm: overrides.price || intent.price_usdc_per_xlm,\n    ...(overrides.intent || {})\n  });
+  Object.assign(intent, {
+    amount_xlm: overrides.amount || intent.amount_xlm,
+    price_usdc_per_xlm: overrides.price || intent.price_usdc_per_xlm,
+    ...(overrides.intent || {})
+  });
   const tx = new TransactionBuilder(new Account(keypair.publicKey(), accountSequence), {
     fee: "100",
     networkPassphrase: Networks.PUBLIC

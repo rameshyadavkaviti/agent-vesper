@@ -235,8 +235,6 @@ async fn capabilities(
             {"id":"evidence_store","name":"Source-linked normalized evidence store","enabled":true,"stage":"implemented","authority":"internal-write-read"},
             {"id":"skill_registry","name":"Versioned built-in Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},
             {"id":"skill_runtime","name":"Allowlisted bounded Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},
-            {"id":"skill_registry","name":"Versioned Skill registry","enabled":true,"stage":"implemented","authority":"authenticated-control"},
-            {"id":"skill_runtime","name":"Allowlisted built-in Skill runtime","enabled":true,"stage":"initial","authority":"core.read-only"},
             {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
             {"id":"market_data","name":"XLM/USDC Stellar market data and historical candles","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -254,7 +252,7 @@ async fn capabilities(
             {"id":"transaction_intent_validation","name":"XLM/USDC transaction intent validation","enabled":true,"stage":"implemented","authority":"validation-only-no-signing"},
             {"id":"wallet_signing","name":"Transaction signing","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
             {"id":"trade_execution","name":"Trade and asset execution","enabled":false,"stage":"locked","authority":"explicit-transaction-approval-required"},
-            {"id":"skill_ingestion","name":"GitHub skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-write-after-validation"},
+            {"id":"skill_discovery","name":"GitHub Skill discovery and validation","enabled":false,"stage":"planned","authority":"repository-read-only"},
             {"id":"scheduler","name":"Scheduled autonomous workflows","enabled":false,"stage":"planned","authority":"bounded-by-policy"},
             {"id":"external_actions","name":"External side-effecting actions","enabled":false,"stage":"locked","authority":"explicit-approval-required"}
         ]

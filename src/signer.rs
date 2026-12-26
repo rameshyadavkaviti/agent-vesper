@@ -24,15 +24,15 @@ impl SignerClient {
             if encoded.len() > 120_000 {
                 return Err("signer request exceeded limit".into());
             }
-            encoded.push(b'\\n');
+            encoded.push(b'\n');
             stream.write_all(&encoded).await
                 .map_err(|e| format!("signer request write failed: {e}"))?;
             let reader = BufReader::new(stream);
             let mut limited = reader.take(120_001);
             let mut line = Vec::new();
-            limited.read_until(b'\\n', &mut line).await
+            limited.read_until(b'\n', &mut line).await
                 .map_err(|e| format!("signer response read failed: {e}"))?;
-            if line.len() > 120_000 || !line.ends_with(b"\\n") {
+            if line.len() > 120_000 || !line.ends_with(b"\n") {
                 return Err("signer response exceeded limit or was incomplete".into());
             }
             serde_json::from_slice(&line).map_err(|e| format!("invalid signer response: {e}"))

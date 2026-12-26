@@ -1174,7 +1174,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
     let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
-    let signer = SignerClient::new(std::path::PathBuf::from(env::var("VESPER_SIGNER_SOCKET").unwrap_or_else(|_| "/run/vesper-signer/signer.sock".into())));
     let token = env::var("VESPER_API_TOKEN")
         .ok()
         .map(|v| v.trim().to_owned())

@@ -214,6 +214,9 @@ impl SkillEngine {
         {
             return Err("invalid_idempotency_key".into());
         }
+        if id.is_empty() || id.len() > 80 || version.is_empty() || version.len() > 32 {
+            return Err("invalid_skill_identity".into());
+        }
         let encoded_input = serde_json::to_vec(input).map_err(|e| e.to_string())?;
         let db = self.connect().map_err(|e| e.to_string())?;
         let (raw, enabled): (String, bool) = db

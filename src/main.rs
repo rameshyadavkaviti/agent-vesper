@@ -1179,12 +1179,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty());
+    let signer = SignerClient::new(std::path::PathBuf::from(
+        env::var("VESPER_SIGNER_SOCKET").unwrap_or_else(|_| "/run/vesper-signer/signer.sock".into()),
+    ));
     let state = Arc::new(AppState {
         token,
         service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
         store,
         market,
         kill_switch_active,
+        signer,
         started: Instant::now(),
     });
     let app = Router::new()

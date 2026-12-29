@@ -234,6 +234,16 @@ pub fn assess(input: &Value) -> Result<Value, String> {
         }
     }
 
+    if request.risk_level.is_high() && request.subproblems.is_empty() {
+        hard_abstain = true;
+        findings.push(Finding {
+            code: "decomposition_missing",
+            severity: "critical",
+            detail: "High-stakes reasoning requires an explicit decomposition.".into(),
+            references: Vec::new(),
+        });
+    }
+
     if request
         .subproblems
         .iter()
@@ -315,6 +325,28 @@ pub fn assess(input: &Value) -> Result<Value, String> {
                 },
                 detail: format!(
                     "Hypothesis {} has no completed independent check.",
+                    hypothesis.id
+                ),
+                references: vec![hypothesis.id.clone()],
+            });
+            if request.risk_level.is_high() {
+                hard_abstain = true;
+            } else {
+                review_required = true;
+            }
+        }
+        if hypothesis.independent_check.result == VerificationResult::Inconclusive
+            && request.selected_hypothesis_id.as_deref() == Some(hypothesis.id.as_str())
+        {
+            findings.push(Finding {
+                code: "selected_hypothesis_unresolved",
+                severity: if request.risk_level.is_high() {
+                    "critical"
+                } else {
+                    "warning"
+                },
+                detail: format!(
+                    "The independent check for selected hypothesis {} was inconclusive.",
                     hypothesis.id
                 ),
                 references: vec![hypothesis.id.clone()],
@@ -540,6 +572,7 @@ fn validate_shape(request: &ReasoningInput) -> Result<(), String> {
                 .as_deref()
                 .is_none_or(str::is_empty)
                 || request.calibration.resolved_sample_count.unwrap_or(0) == 0
+                || request.calibration.evidence_ids.is_empty()
                 || request
                     .calibration
                     .brier_score
@@ -673,6 +706,20 @@ mod tests {
     fn missing_independent_check_abstains_for_high_stakes() {
         let mut input = record();
         input["hypotheses"][0]["independent_check"]["result"] = json!("not_attempted");
+        assert_eq!(assess(&input).unwrap()["review_status"], "abstain");
+    }
+
+    #[test]
+    fn selected_hypothesis_with_inconclusive_check_abstains_for_high_stakes() {
+        let mut input = record();
+        input["hypotheses"][0]["independent_check"]["result"] = json!("inconclusive");
+        assert_eq!(assess(&input).unwrap()["review_status"], "abstain");
+    }
+
+    #[test]
+    fn high_stakes_record_requires_decomposition() {
+        let mut input = record();
+        input["subproblems"] = json!([]);
         assert_eq!(assess(&input).unwrap()["review_status"], "abstain");
     }
 

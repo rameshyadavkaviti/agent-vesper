@@ -8,7 +8,7 @@
 
 ## Purpose
 
-This Skill applies deterministic checks to a structured reasoning record so VESPER can reject malformed reasoning, surface unresolved gaps, and abstain when high-stakes evidence is insufficient. It makes the evidence and decision structure auditable without storing hidden model chain-of-thought.
+This Skill applies deterministic checks to a structured reasoning record so VESPER can reject malformed reasoning, surface unresolved gaps, and abstain when high-stakes evidence is insufficient. It does not request or generate hidden model chain-of-thought. Callers must keep raw reasoning transcripts out of the structured free-text fields; the handler cannot reliably distinguish such text from legitimate claims or assumptions.
 
 The current Rust runtime has no language-model provider or evidence-retrieval orchestration. The handler therefore assesses a supplied record; it does not generate a plan, hypotheses, or evidence. The supplied independent-check result and calibration metadata are assertions by the caller, not proof that a separate verifier ran or that a calibration dataset is sound.
 
@@ -85,7 +85,7 @@ The handler accepts a JSON object up to the Skill runtime's normal 64 KiB input 
 }
 ```
 
-Calibration status may be `out_of_sample_validated` only with a nonempty stated scope, positive resolved sample count, a Brier score in [0,1], and evidence references. These values remain caller-attested. No arbitrary minimum sample cutoff is imposed: sample adequacy depends on uncertainty, scope, label quality, dependence, and regime coverage.
+Calibration status may be `out_of_sample_validated` only with a nonempty stated scope, positive resolved sample count, a Brier score in [0,1], and at least one evidence reference. These values remain caller-attested. No arbitrary minimum sample cutoff is imposed: sample adequacy depends on uncertainty, scope, label quality, dependence, and regime coverage.
 
 ## Output and safe interpretation
 
@@ -105,9 +105,9 @@ The supplied corrections explicitly downgrade unreplicated mechanisms and reject
 
 The committed unit suite covers:
 - A complete high-stakes record returns `accepted_for_review` and `analysis_only`.
-- One-hypothesis high-stakes records, unresolved contradictions, stale or unverified referenced evidence, and missing independent checks abstain.
+- One-hypothesis high-stakes records, missing decomposition, unresolved contradictions, stale or unverified referenced evidence, missing independent checks, and an inconclusive check on the selected hypothesis abstain.
 - Cyclic task graphs and unknown evidence references are rejected.
 - Incomplete low-stakes records route to review.
-- Unknown fields, including hidden CoT, are rejected.
+- Unknown fields, including a separate hidden-CoT field, are rejected. Raw reasoning text inside otherwise valid free-text fields is outside the handler's ability to detect.
 
 This test suite establishes contract behavior, not improved reasoning accuracy. Broader evaluation must use blinded, labeled VESPER traces and measure first-error recall, false-abstention and false-acceptance rates, evidence-grounding rate, calibration with uncertainty intervals, cost/latency, and process quality separately from realized outcomes. Do not activate live trading as part of this Skill.

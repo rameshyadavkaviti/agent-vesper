@@ -18,7 +18,7 @@ use axum::{
 };
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use live_quotes::{AssetInput, LiveQuoteCollector};
-use path_discovery::{generate_paths, rank_assets};
+use path_discovery::{DiscoveryLimits, generate_paths, rank_assets};
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -390,7 +390,7 @@ async fn arbitrage_discover(
     Query(q): Query<DiscoveryQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
-    if !(3..=100).contains(&q.asset_limit) || !(1..=50).contains(&q.max_paths)
+    if !(3..=DiscoveryLimits::MAX_ASSETS as u32).contains(&q.asset_limit) || !(1..=DiscoveryLimits::MAX_PATHS).contains(&q.max_paths)
         || !q.input_usdc.is_finite() || q.input_usdc <= 0.0 || q.input_usdc > 100.0 {
         return Err(StatusCode::BAD_REQUEST);
     }

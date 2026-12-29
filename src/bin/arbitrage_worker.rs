@@ -52,7 +52,6 @@ async fn evaluate_batch(
     paths: Vec<TriangularPath>,
     input_usdc: f64,
     network_fee: f64,
-    scan_id: &str,
 ) -> Result<(u64, u64), Box<dyn std::error::Error>> {
     let mut tasks = JoinSet::new();
     let mut pending = paths.into_iter();
@@ -104,7 +103,7 @@ async fn evaluate_batch(
                 now_ms()?,
             ),
         };
-        let key = format!("{}:{}", scan_id, path.path_id);
+        let key = path.path_id.clone();
         store.record_evidence(
             "arbitrage.discovery_path",
             "stellar_horizon_global_pair_worker",
@@ -193,7 +192,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let assets = rank_assets(stored);
         let n = assets.len() as u64;
         let total_pairs = n.saturating_mul(n.saturating_sub(1));
-        let scan_id = format!("catalogue:{}:{}", now_ms()?, assets.len());
         let mut offset = store.scan_cursor("arbitrage_pairs")?
             .and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
         if offset > total_pairs { offset = 0; }
@@ -205,7 +203,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let end = offset.saturating_add(path_batch).min(total_pairs);
             let paths = (offset..end).map(|index| path_at(&assets, index)).collect();
             let (batch_attempted, batch_completed) = evaluate_batch(
-                &store, &quotes, paths, input_usdc, network_fee, &scan_id,
+                &store, &quotes, paths, input_usdc, network_fee,
             ).await?;
             attempted += batch_attempted;
             completed += batch_completed;

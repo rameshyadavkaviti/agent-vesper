@@ -161,30 +161,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     loop {
-        // Phase 1: complete Horizon asset catalogue ingestion, resuming any saved cursor.
-        let mut cursor = store.asset_scan_cursor()?;
+        // Resume an in-progress pair scan against its frozen persisted catalogue.
+        // Otherwise finish/resume asset pagination, clearing stale rows only for a new scan.
+        let pair_resume = store.scan_cursor("arbitrage_pairs")?;
         let mut page_number = 0_u64;
         let mut total_assets = 0_u64;
-        loop {
-            let page = market.asset_page(cursor.as_deref(), page_size).await
-                .map_err(std::io::Error::other)?;
-            if page.assets.is_empty() {
-                if page.has_more {
-                    return Err("Horizon returned an empty asset page while advertising more pages".into());
-                }
-                store.persist_asset_page(&[], None, false, now_ms()?)?;
-                break;
+        if pair_resume.is_none() {
+            let mut cursor = store.asset_scan_cursor()?;
+            if cursor.is_none() {
+                store.clear_asset_catalogue()?;
             }
-            let next_cursor = page.next_cursor.clone();
-            let has_more = page.has_more;
-            let count = page.assets.len() as u64;
-            store.persist_asset_page(&page.assets, next_cursor.as_deref(), has_more, now_ms()?)?;
-            page_number += 1;
-            total_assets += count;
-            tracing::info!(page_number, count, has_more, "persisted Stellar asset catalogue page");
-            cursor = next_cursor;
-            if !has_more { break; }
-            tokio::time::sleep(Duration::from_millis(page_pause_ms)).await;
+            loop {
+                let page = market.asset_page(cursor.as_deref(), page_size).await
+                    .map_err(std::io::Error::other)?;
+                if page.assets.is_empty() {
+                    if page.has_more {
+                        return Err("Horizon returned an empty asset page while advertising more pages".into());
+                    }
+                    store.persist_asset_page(&[], None, false, now_ms()?)?;
+                    break;
+                }
+                let next_cursor = page.next_cursor.clone();
+                let has_more = page.has_more;
+                let count = page.assets.len() as u64;
+                store.persist_asset_page(&page.assets, next_cursor.as_deref(), has_more, now_ms()?)?;
+                page_number += 1;
+                total_assets += count;
+                tracing::info!(page_number, count, has_more, "persisted Stellar asset catalogue page");
+                cursor = next_cursor;
+                if !has_more { break; }
+                tokio::time::sleep(Duration::from_millis(page_pause_ms)).await;
+            }
+        } else {
+            total_assets = store.asset_count()?;
+            tracing::info!(resume_cursor=%pair_resume.as_deref().unwrap_or("0"), total_assets, "resuming pair scan without mutating its asset catalogue");
         }
 
         // Phase 2: build the complete globally ordered directed pair universe.

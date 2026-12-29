@@ -1,3 +1,5 @@
+#![allow(dead_code)] // Shared runtime modules expose APIs not used by this standalone worker.
+
 #[path = "../arbitrage.rs"]
 mod arbitrage;
 #[path = "../live_quotes.rs"]

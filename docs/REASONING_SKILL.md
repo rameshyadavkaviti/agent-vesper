@@ -2,7 +2,7 @@
 
 **Skill:** `reasoning.assess`  
 **Version:** 1.0.0  
-**Status:** Implemented as an analysis-only compiled handler  
+**Status:** Implemented as a startup-registered, disabled-by-default analysis-only compiled Skill  
 **Handler permission:** `core.read`  
 **Authority:** No retrieval, risk-policy, signing, submission, or trade authority
 
@@ -10,7 +10,7 @@
 
 This Skill applies deterministic checks to a structured reasoning record so VESPER can reject malformed reasoning, surface unresolved gaps, and abstain when high-stakes evidence is insufficient. It does not request or generate hidden model chain-of-thought. Callers must keep raw reasoning transcripts out of the structured free-text fields; the handler cannot reliably distinguish such text from legitimate claims or assumptions.
 
-The current Rust runtime has no language-model provider or evidence-retrieval orchestration. The handler therefore assesses a supplied record; it does not generate a plan, hypotheses, or evidence. The supplied independent-check result and calibration metadata are assertions by the caller, not proof that a separate verifier ran or that a calibration dataset is sound.
+The runtime registers version 1.0.0 at startup in the existing Skill registry, disabled by default; enabling it remains explicit and version-specific. The current Rust runtime has no language-model provider or evidence-retrieval orchestration. The handler therefore assesses a supplied record; it does not generate a plan, hypotheses, or evidence. The supplied independent-check result and calibration metadata are assertions by the caller, not proof that a separate verifier ran or that a calibration dataset is sound.
 
 ## Procedure
 

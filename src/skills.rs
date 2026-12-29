@@ -87,6 +87,25 @@ impl SkillEngine {
                 created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now'))
              );"
         )?;
+        let reasoning_manifest = SkillManifest {
+            id: "vesper.reasoning".into(),
+            version: "1.0.0".into(),
+            name: "VESPER Reasoning Assessor".into(),
+            description: "Validates structured reasoning records and applies fail-closed review routing.".into(),
+            handler: "reasoning.assess".into(),
+            permissions: vec!["core.read".into()],
+            input_schema: json!({"type":"object"}),
+            output_schema: json!({"type":"object"}),
+            timeout_ms: 5_000,
+            max_input_bytes: MAX_INPUT_BYTES,
+            max_output_bytes: MAX_OUTPUT_BYTES,
+        };
+        let manifest_json = serde_json::to_string(&reasoning_manifest)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        db.execute(
+            "INSERT OR IGNORE INTO skills(skill_id,version,manifest_json,enabled) VALUES(?1,?2,?3,0)",
+            params![reasoning_manifest.id, reasoning_manifest.version, manifest_json],
+        )?;
         Ok(engine)
     }
     fn acquire(&self) -> Result<ExecutionPermit, String> {
@@ -305,10 +324,35 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let e = SkillEngine::new(d.path().join("skills.db")).unwrap();
         e.register(&manifest()).unwrap();
-        assert_eq!(e.list().unwrap().len(), 1);
-        assert!(!e.list().unwrap()[0].enabled);
+        let items = e.list().unwrap();
+        let example = items.iter().find(|item| item.id == "example.ping").unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(!example.enabled);
+        let reasoning = items
+            .iter()
+            .find(|item| item.id == "vesper.reasoning")
+            .unwrap();
+        assert_eq!(reasoning.version, "1.0.0");
+        assert_eq!(reasoning.handler, "reasoning.assess");
+        assert!(!reasoning.enabled);
         assert!(e.register(&manifest()).is_err());
     }
+    #[test]
+    fn built_in_reasoning_skill_is_registered_disabled() {
+        let d = tempfile::tempdir().unwrap();
+        let e = SkillEngine::new(d.path().join("skills.db")).unwrap();
+        let reasoning = e
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == "vesper.reasoning")
+            .unwrap();
+        assert_eq!(reasoning.version, "1.0.0");
+        assert_eq!(reasoning.handler, "reasoning.assess");
+        assert!(!reasoning.enabled);
+        assert_eq!(reasoning.permissions, vec!["core.read"]);
+    }
+
     #[test]
     fn runtime_requires_enable_and_is_idempotent() {
         let d = tempfile::tempdir().unwrap();

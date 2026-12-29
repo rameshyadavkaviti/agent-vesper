@@ -253,6 +253,7 @@ impl EventStore {
         Ok(changed)
     }
 
+    #[allow(dead_code)] // Used by the standalone arbitrage worker, not the HTTP runtime.
     pub fn clear_asset_catalogue(&self) -> rusqlite::Result<()> {
         let db = self.connect()?;
         db.execute("DELETE FROM stellar_assets", [])?;

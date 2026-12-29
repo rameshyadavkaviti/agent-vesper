@@ -79,7 +79,7 @@ This HTTP endpoint remains a bounded, single-page discovery request. The separat
 
 ## Persistent read-only discovery worker
 
-A standalone Rust worker binary is available as `arbitrage_worker`. It traverses every Horizon `/assets` page, persists the catalogue in SQLite, and then evaluates the complete directed pair universe across all stored credit assets. It ranks the catalogue globally by Horizon-reported authorized account count and liquidity-pool count before canonical de-duplication. For N eligible credit assets, it attempts N × (N−1) routes of the form USDC → A → B → USDC. Asset pagination and pair-batch progress are checkpointed in SQLite.
+A standalone Rust worker binary is available as `arbitrage_worker`. It traverses every Horizon `/assets` page, persists the catalogue in SQLite, and then evaluates the complete directed pair universe across all stored credit assets. It ranks the catalogue globally by Horizon-reported authorized account count and liquidity-pool count before canonical de-duplication, and explicitly adds native XLM (which is not returned by the credit-asset catalogue) to the route universe. For N eligible credit assets, it attempts N × (N−1) routes of the form USDC → A → B → USDC. Asset pagination and pair-batch progress are checkpointed in SQLite.
 
 Run locally or on a Linux VPS with Docker Compose:
 

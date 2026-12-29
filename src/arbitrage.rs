@@ -13,7 +13,9 @@ pub struct CycleQuote {
     pub asset_c: String,
     pub input_usdc: f64,
     pub leg1_output: f64,
+    pub leg2_input: f64,
     pub leg2_output: f64,
+    pub leg3_input: f64,
     pub leg3_output_usdc: f64,
     pub leg1_fee_bps: f64,
     pub leg2_fee_bps: f64,
@@ -62,7 +64,9 @@ pub fn evaluate_cycle(quote: &CycleQuote, now_ms: i64) -> Result<CycleEvaluation
     let values = [
         quote.input_usdc,
         quote.leg1_output,
+        quote.leg2_input,
         quote.leg2_output,
+        quote.leg3_input,
         quote.leg3_output_usdc,
         quote.leg1_fee_bps,
         quote.leg2_fee_bps,
@@ -73,7 +77,9 @@ pub fn evaluate_cycle(quote: &CycleQuote, now_ms: i64) -> Result<CycleEvaluation
     if values.iter().any(|v| !v.is_finite() || *v < 0.0)
         || quote.input_usdc <= 0.0
         || quote.leg1_output <= 0.0
+        || quote.leg2_input <= 0.0
         || quote.leg2_output <= 0.0
+        || quote.leg3_input <= 0.0
         || quote.leg3_output_usdc <= 0.0
         || [quote.leg1_fee_bps, quote.leg2_fee_bps, quote.leg3_fee_bps, quote.slippage_buffer_bps]
             .iter().any(|v| *v > 1_000.0)
@@ -85,6 +91,12 @@ pub fn evaluate_cycle(quote: &CycleQuote, now_ms: i64) -> Result<CycleEvaluation
     let quote_age_ms = now_ms.checked_sub(quote.quoted_at_ms).ok_or("invalid_quote_time")?;
     if quote_age_ms < 0 {
         return Err("quote_from_future");
+    }
+    let chain_tolerance = 1e-8_f64;
+    if (quote.leg2_input - quote.leg1_output).abs() > chain_tolerance * quote.leg1_output.max(1.0)
+        || (quote.leg3_input - quote.leg2_output).abs() > chain_tolerance * quote.leg2_output.max(1.0)
+    {
+        return Err("cycle_leg_amount_mismatch");
     }
 
     let max_input = PAPER_CAPITAL_USDC * MAX_CYCLE_ALLOCATION_PCT / 100.0;
@@ -158,7 +170,9 @@ mod tests {
             asset_c: "ASSET_X".into(),
             input_usdc: 100.0,
             leg1_output: 100.0,
+            leg2_input: 100.0,
             leg2_output: 101.0,
+            leg3_input: 101.0,
             leg3_output_usdc: 102.0,
             leg1_fee_bps: 10.0,
             leg2_fee_bps: 10.0,
@@ -203,7 +217,7 @@ mod tests {
 
     #[test]
     fn rejects_future_quotes_and_invalid_assets() {
-        assert_eq!(evaluate_cycle(&quote(), 9_999), Err("invalid_quote_time"));
+        assert_eq!(evaluate_cycle(&quote(), 9_999), Err("quote_from_future"));
         let mut q = quote();
         q.asset_c = q.asset_a.clone();
         assert_eq!(evaluate_cycle(&q, 11_000), Err("invalid_cycle_identity"));

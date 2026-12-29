@@ -79,7 +79,7 @@ This is a bounded first automatic-discovery implementation, not an exhaustive ma
 
 ## Persistent read-only discovery worker
 
-A standalone Rust worker binary is available as `arbitrage_worker`. It traverses the Horizon `/assets` catalogue using the persisted Stellar asset cursor, stores each page in its own SQLite database, evaluates a bounded number of directed triangular paths from each page, and records successful paper evaluations. The worker resumes from the saved asset cursor after restart and starts a fresh catalogue pass after reaching the end.
+A standalone Rust worker binary is available as `arbitrage_worker`. It traverses every Horizon `/assets` page, persists the catalogue in SQLite, and then evaluates the complete directed pair universe across all stored credit assets. For N eligible credit assets, it attempts N × (N−1) routes of the form USDC → A → B → USDC. Asset pagination and pair-batch progress are checkpointed in SQLite.
 
 Run locally or on a Linux VPS with Docker Compose:
 
@@ -88,8 +88,8 @@ docker compose -f compose.arbitrage-worker.yml up -d --build
 docker compose -f compose.arbitrage-worker.yml logs -f
 ```
 
-The service is read-only and has no signer, wallet, or transaction-submission dependency. Its SQLite volume must be retained for durable cursor/evidence state. Defaults: page size 100, up to 50 paths per page, two concurrent quote tasks, 1 second between asset pages, and 15 minutes between complete catalogue passes. These can be overridden with the environment variables in `compose.arbitrage-worker.yml`.
+The service is read-only and has no signer, wallet, or transaction-submission dependency. Its SQLite volume must be retained for durable cursor/evidence state. Defaults: page size 100, up to 50 global paths per batch, two concurrent quote tasks, 1 second between asset pages, 500 ms between pair batches, and 15 minutes between complete catalogue passes. These can be overridden with the environment variables in `compose.arbitrage-worker.yml`.
 
-**Coverage boundary:** the worker traverses all Horizon asset-catalogue pages, but it does not yet evaluate every possible ordered pair across the entire catalogue. It evaluates at most the configured first path batch from each individual page. Assets on different pages are not yet paired, and a page with many assets has more possible pairs than the current 50-path cap. Therefore this is a persistent full-catalogue ingestion worker with bounded per-page quote discovery—not yet an exhaustive all-market triangular arbitrage scan. The next gate is a durable global pair cursor / pair-batch scheduler over the complete stored asset universe.
+**Coverage boundary:** every ordered pair of distinct credit assets in the stored Horizon catalogue is attempted. This does not mean every pair has a market or executable liquidity. Many attempts will fail because no relevant order book exists or depth is insufficient. The worker currently evaluates order books only; it does not discover AMM-only routes, model transaction-level execution, or prove that paper candidates can be executed. The 10 bps per-leg reserve and 0.01 USDC default network fee are simulation assumptions.
 
-Horizon availability, request limits, and ledger consistency can delay or reject quote batches. A completed catalogue pass is not proof that every market was quoted or that any candidate is executable. Cost assumptions remain estimates; no live orders are placed.
+Each path outcome (success or rejection) is upserted by canonical path identity. The pair cursor advances only after every outcome in that batch is persisted, so a restart resumes from the last fully committed batch. Horizon outages, rate limits, and ledger mismatches may slow or interrupt a pass; failed batches are retried after restart. No live orders are placed.

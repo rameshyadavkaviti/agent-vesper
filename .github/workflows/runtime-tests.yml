@@ -1,7 +1,7 @@
 name: VESPER Rust CI
 on:
   push:
-    branches: [main, "vesper/**"]
+    branches: [main, "vesper/**", "security/**"]
   pull_request:
 permissions:
   contents: read
@@ -11,13 +11,13 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.ref || github.ref }}
-          persist-credentials: true
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -25,46 +25,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.12.0
-      - name: Apply rustfmt
-        run: cargo fmt --all
-      - name: Ensure dependency lockfile
-        run: if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+      - name: Verify dependency lockfiles are committed
+        run: |
+          test -f Cargo.lock
+          test -f signer/package-lock.json
+      - name: Check formatting
+        run: cargo fmt --all -- --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
-      - name: Ensure signer lockfile
-        run: npm install --package-lock-only --prefix signer
       - name: Install signer dependencies
-        run: npm ci --prefix signer
+        run: npm ci --ignore-scripts --prefix signer
       - name: Audit signer dependency tree
-        run: |
-          npm audit --json --prefix signer > /tmp/vesper-npm-audit.json || true
-          node -e 'const r=require("/tmp/vesper-npm-audit.json"); console.log(JSON.stringify(r.vulnerabilities || {}, null, 2))'
+        run: npm audit --omit=dev --audit-level=high --prefix signer
       - name: Test isolated signer
         run: npm test --prefix signer
       - name: Release build
         run: cargo build --release --locked
-      - name: Commit generated Cargo.lock
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          git fetch origin "${GITHUB_HEAD_REF}"
-          git add -u
-          if ! git cat-file -e "FETCH_HEAD:Cargo.lock" 2>/dev/null; then git add Cargo.lock; fi
-          if ! git cat-file -e "FETCH_HEAD:signer/package-lock.json" 2>/dev/null; then git add signer/package-lock.json; fi
-          if ! git diff --cached --quiet; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git commit -m 'build: lock Rust and signer dependencies'
-            git rebase FETCH_HEAD
-            git push origin "HEAD:${GITHUB_HEAD_REF}"
-          fi
-      - name: Export generated Cargo.lock
-        uses: actions/upload-artifact@v4
-        with:
-          name: cargo-lock
-          path: |
-            Cargo.lock
-            signer/package-lock.json
-          if-no-files-found: error
-          retention-days: 1

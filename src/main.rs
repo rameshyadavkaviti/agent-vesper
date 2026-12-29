@@ -1,5 +1,6 @@
 mod arbitrage;
 mod live_quotes;
+mod path_discovery;
 mod market;
 mod reasoning;
 mod risk;
@@ -17,6 +18,7 @@ use axum::{
 };
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use live_quotes::{AssetInput, LiveQuoteCollector};
+use path_discovery::{generate_paths, rank_assets};
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -363,6 +365,119 @@ async fn arbitrage_live_quote(
         "execution":"disabled",
         "cost_assumptions":{"per_leg_dex_fee_bps":0.0,"slippage_buffer_bps":10.0,"estimated_network_fee_usdc":network_fee},
         "warning":"Read-only order-book quotes are depth-complete and ledger-consistent. Costs are conservative estimates, not execution guarantees."
+    })))
+}
+
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoveryQuery {
+    #[serde(default = "default_discovery_asset_limit")]
+    asset_limit: u32,
+    #[serde(default = "default_discovery_path_limit")]
+    max_paths: usize,
+    #[serde(default = "default_discovery_input")]
+    input_usdc: f64,
+}
+fn default_discovery_asset_limit() -> u32 { 30 }
+fn default_discovery_path_limit() -> usize { 20 }
+fn default_discovery_input() -> f64 { 25.0 }
+
+async fn arbitrage_discover(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Query(q): Query<DiscoveryQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    if !(3..=100).contains(&q.asset_limit) || !(1..=50).contains(&q.max_paths)
+        || !q.input_usdc.is_finite() || q.input_usdc <= 0.0 || q.input_usdc > 100.0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let page = s.market.asset_page(None, q.asset_limit).await.map_err(|error| {
+        tracing::warn!(%error, "arbitrage asset catalogue retrieval failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let ranked = rank_assets(page.assets);
+    let paths = generate_paths(&ranked, q.max_paths);
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut pending = paths.into_iter();
+    let mut results = Vec::new();
+    let mut attempted = 0usize;
+    const CONCURRENCY: usize = 4;
+    loop {
+        while tasks.len() < CONCURRENCY {
+            let Some(path) = pending.next() else { break; };
+            let collector = s.live_quotes.clone();
+            let input = q.input_usdc;
+            tasks.spawn(async move {
+                let quote = collector.triangular_cycle(&path.asset_a, &path.asset_b, input).await?;
+                if !quote.ledger_consistency || !quote.complete {
+                    return Err("inconsistent_or_incomplete_quote".to_owned());
+                }
+                Ok::<_, String>((path, quote))
+            });
+            attempted += 1;
+        }
+        let Some(joined) = tasks.join_next().await else { break; };
+        match joined {
+            Ok(Ok((path, quote))) => {
+                let network_fee = env::var("VESPER_ARBITRAGE_NETWORK_FEE_USDC")
+                    .ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.01);
+                if !network_fee.is_finite() || !(0.0..=1.0).contains(&network_fee) {
+                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                let cycle = arbitrage::CycleQuote {
+                    cycle_id: quote.cycle_id.clone(),
+                    asset_a: quote.leg1.buying_asset.clone(),
+                    asset_b: quote.leg2.buying_asset.clone(),
+                    asset_c: "USDC".into(),
+                    input_usdc: quote.input_usdc,
+                    leg1_output: quote.leg1.output_amount,
+                    leg2_input: quote.leg1.output_amount,
+                    leg2_output: quote.leg2.output_amount,
+                    leg3_input: quote.leg2.output_amount,
+                    leg3_output_usdc: quote.output_usdc,
+                    leg1_fee_bps: 0.0, leg2_fee_bps: 0.0, leg3_fee_bps: 0.0,
+                    slippage_buffer_bps: 10.0,
+                    estimated_network_fee_usdc: network_fee,
+                    quoted_at_ms: quote.quoted_at_ms,
+                    source: quote.source.into(),
+                };
+                let evaluation = arbitrage::evaluate_cycle(&cycle, quote.quoted_at_ms)
+                    .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+                let payload = json!({"path":path,"quote":quote,"evaluation":evaluation});
+                let store = s.store.clone();
+                let saved = payload.clone();
+                let key = format!("{}:{}", cycle.cycle_id, cycle.quoted_at_ms);
+                let observed = cycle.quoted_at_ms;
+                tokio::task::spawn_blocking(move || store.record_evidence(
+                    "arbitrage.discovery_candidate", "stellar_horizon_path_discovery",
+                    &key, Some(observed), observed, &saved
+                )).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                  .map_err(|error| {
+                    tracing::error!(%error, "discovery evidence persistence failed");
+                    StatusCode::SERVICE_UNAVAILABLE
+                  })?;
+                results.push(payload);
+            }
+            Ok(Err(error)) => tracing::debug!(%error, "triangular path rejected during quote collection"),
+            Err(error) => tracing::warn!(%error, "triangular path discovery task failed"),
+        }
+    }
+    results.sort_by(|a,b| {
+        b["evaluation"]["net_profit_usdc"].as_f64().unwrap_or(f64::NEG_INFINITY)
+            .total_cmp(&a["evaluation"]["net_profit_usdc"].as_f64().unwrap_or(f64::NEG_INFINITY))
+    });
+    let candidates = results.iter().filter(|v| v["evaluation"]["status"] == "paper_candidate").count();
+    Ok(Json(json!({
+        "schema_version":"1.0","network":"stellar-mainnet","mode":"paper_only",
+        "asset_catalogue_received":ranked.len(),"asset_catalogue_has_more":page.has_more,
+        "paths_attempted":attempted,"quotes_completed":results.len(),"paper_candidates":candidates,
+        "input_usdc":q.input_usdc,
+        "limits":{"asset_limit":q.asset_limit,"max_paths":q.max_paths,"concurrency":CONCURRENCY,"max_cycle_input_usdc":100.0},
+        "results":results,
+        "rejections_not_returned":"Incomplete depth, missing books, ledger mismatch and quote failures are omitted; diagnostic reasons are written to runtime logs.",
+        "authority":"read_only_no_signing_no_submission"
     })))
 }
 
@@ -1444,7 +1559,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let horizon_url = env::var("STELLAR_HORIZON_URL")
         .or_else(|_| env::var("VESPER_HORIZON_URL"))
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
-    let market = MarketClient::new(horizon_url)?;
+    let market = MarketClient::new(horizon_url.clone())?;
     let live_quotes = LiveQuoteCollector::new(horizon_url)?;
     let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
     let token = env::var("VESPER_API_TOKEN")
@@ -1475,6 +1590,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/arbitrage/evaluate", post(arbitrage_evaluate))
         .route("/v1/arbitrage/live-quote", post(arbitrage_live_quote))
+        .route("/v1/arbitrage/discover", get(arbitrage_discover))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/stellar/operations/scan", get(scan_stellar_operations))

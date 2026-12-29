@@ -251,3 +251,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::time::sleep(Duration::from_secs(cycle_pause)).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_index_covers_every_directed_distinct_pair_once() {
+        let assets = vec![
+            live_quotes::AssetInput { code: Some("AAA".into()), issuer: Some("G111".into()) },
+            live_quotes::AssetInput { code: Some("BBB".into()), issuer: Some("G222".into()) },
+            live_quotes::AssetInput { code: Some("CCC".into()), issuer: Some("G333".into()) },
+        ];
+        let paths = (0..6).map(|index| path_at(&assets, index)).collect::<Vec<_>>();
+        let ids = paths.iter().map(|path| path.path_id.clone()).collect::<std::collections::HashSet<_>>();
+        assert_eq!(paths.len(), 6);
+        assert_eq!(ids.len(), 6);
+        assert!(paths.iter().all(|path| path.asset_a.code != path.asset_b.code));
+        assert!(ids.contains("USDC>AAA:G111>BBB:G222>USDC"));
+        assert!(ids.contains("USDC>BBB:G222>AAA:G111>USDC"));
+        assert!(ids.contains("USDC>CCC:G333>BBB:G222>USDC"));
+    }
+}

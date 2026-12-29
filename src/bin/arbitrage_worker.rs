@@ -11,7 +11,7 @@ mod store;
 
 use live_quotes::LiveQuoteCollector;
 use market::MarketClient;
-use path_discovery::{generate_paths, rank_assets};
+use path_discovery::{rank_assets, TriangularPath};
 use serde_json::json;
 use std::{env, path::PathBuf, time::Duration};
 use store::EventStore;
@@ -23,12 +23,114 @@ fn now_ms() -> Result<i64, Box<dyn std::error::Error>> {
         .as_millis() as i64)
 }
 
+fn path_at(assets: &[live_quotes::AssetInput], index: u64) -> TriangularPath {
+    let n = assets.len() as u64;
+    let i = index / (n - 1);
+    let mut j = index % (n - 1);
+    if j >= i {
+        j += 1;
+    }
+    let a = assets[i as usize].clone();
+    let b = assets[j as usize].clone();
+    let label = |asset: &live_quotes::AssetInput| {
+        format!(
+            "{}:{}",
+            asset.code.as_deref().unwrap_or("XLM"),
+            asset.issuer.as_deref().unwrap_or("native")
+        )
+    };
+    TriangularPath {
+        path_id: format!("USDC>{}>{}>USDC", label(&a), label(&b)),
+        asset_a: a,
+        asset_b: b,
+    }
+}
+
+async fn evaluate_batch(
+    store: &EventStore,
+    collector: &LiveQuoteCollector,
+    paths: Vec<TriangularPath>,
+    input_usdc: f64,
+    network_fee: f64,
+    scan_id: &str,
+) -> Result<(u64, u64), Box<dyn std::error::Error>> {
+    let mut tasks = JoinSet::new();
+    let mut pending = paths.into_iter();
+    let mut attempted = 0_u64;
+    let mut completed = 0_u64;
+    while tasks.len() < 2 {
+        let Some(path) = pending.next() else { break };
+        let quotes = collector.clone();
+        tasks.spawn(async move {
+            let result = quotes.triangular_cycle(&path.asset_a, &path.asset_b, input_usdc).await;
+            (path, result)
+        });
+    }
+    while let Some(joined) = tasks.join_next().await {
+        attempted += 1;
+        let (path, result) = joined?;
+        let (payload, event_time) = match result {
+            Ok(quote) if quote.complete && quote.ledger_consistency => {
+                let cycle = arbitrage::CycleQuote {
+                    cycle_id: quote.cycle_id.clone(),
+                    asset_a: quote.leg1.buying_asset.clone(),
+                    asset_b: quote.leg2.buying_asset.clone(),
+                    asset_c: "USDC".into(),
+                    input_usdc: quote.input_usdc,
+                    leg1_output: quote.leg1.output_amount,
+                    leg2_input: quote.leg1.output_amount,
+                    leg2_output: quote.leg2.output_amount,
+                    leg3_input: quote.leg2.output_amount,
+                    leg3_output_usdc: quote.output_usdc,
+                    leg1_fee_bps: 0.0,
+                    leg2_fee_bps: 0.0,
+                    leg3_fee_bps: 0.0,
+                    slippage_buffer_bps: 10.0,
+                    estimated_network_fee_usdc: network_fee,
+                    quoted_at_ms: quote.quoted_at_ms,
+                    source: quote.source.into(),
+                };
+                let evaluation = arbitrage::evaluate_cycle(&cycle, now_ms()?)
+                    .map_err(std::io::Error::other)?;
+                completed += 1;
+                (json!({"path":path,"quote":quote,"evaluation":evaluation}), cycle.quoted_at_ms)
+            }
+            Ok(quote) => (
+                json!({"path":path,"rejection":"incomplete_depth_or_ledger_mismatch","quote":quote}),
+                now_ms()?,
+            ),
+            Err(error) => (
+                json!({"path":path,"rejection":"quote_collection_failed","detail":error}),
+                now_ms()?,
+            ),
+        };
+        let key = format!("{}:{}", scan_id, path.path_id);
+        store.record_evidence(
+            "arbitrage.discovery_path",
+            "stellar_horizon_global_pair_worker",
+            &key,
+            Some(event_time),
+            now_ms()?,
+            &payload,
+        )?;
+        if let Some(path) = pending.next() {
+            let quotes = collector.clone();
+            tasks.spawn(async move {
+                let result = quotes.triangular_cycle(&path.asset_a, &path.asset_b, input_usdc).await;
+                (path, result)
+            });
+        }
+    }
+    Ok((attempted, completed))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let horizon = env::var("STELLAR_HORIZON_URL")
         .unwrap_or_else(|_| "https://horizon.stellar.org".to_owned());
     let data_dir = PathBuf::from(
-        env::var("VESPER_ARBITRAGE_WORKER_DATA_DIR").unwrap_or_else(|_| "/data/arbitrage-worker".into()),
+        env::var("VESPER_ARBITRAGE_WORKER_DATA_DIR")
+            .unwrap_or_else(|_| "/data/arbitrage-worker".into()),
     );
     std::fs::create_dir_all(&data_dir)?;
     let store = EventStore::new(data_dir.join("worker.sqlite3"));
@@ -38,14 +140,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let page_size = env::var("VESPER_ARBITRAGE_PAGE_SIZE")
         .ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(100).clamp(10, 200);
     let path_batch = env::var("VESPER_ARBITRAGE_PATH_BATCH")
-        .ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(50).clamp(1, 50);
+        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(50).clamp(1, 50);
     let input_usdc = env::var("VESPER_ARBITRAGE_INPUT_USDC")
         .ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(25.0);
     if !input_usdc.is_finite() || !(0.0..=100.0).contains(&input_usdc) || input_usdc == 0.0 {
         return Err("VESPER_ARBITRAGE_INPUT_USDC must be >0 and <=100".into());
     }
-    let pause_ms = env::var("VESPER_ARBITRAGE_PAGE_PAUSE_MS")
+    let network_fee = env::var("VESPER_ARBITRAGE_NETWORK_FEE_USDC")
+        .ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.01);
+    if !network_fee.is_finite() || !(0.0..=1.0).contains(&network_fee) {
+        return Err("VESPER_ARBITRAGE_NETWORK_FEE_USDC must be between 0 and 1".into());
+    }
+    let page_pause_ms = env::var("VESPER_ARBITRAGE_PAGE_PAUSE_MS")
         .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(1_000).clamp(250, 60_000);
+    let pair_pause_ms = env::var("VESPER_ARBITRAGE_PAIR_PAUSE_MS")
+        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500).clamp(100, 60_000);
     let cycle_pause = env::var("VESPER_ARBITRAGE_RESCAN_PAUSE_SECS")
         .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(900).clamp(60, 86_400);
     tracing_subscriber::fmt()
@@ -53,105 +162,84 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     loop {
+        // Phase 1: complete Horizon asset catalogue ingestion, resuming any saved cursor.
         let mut cursor = store.asset_scan_cursor()?;
         let mut page_number = 0_u64;
         let mut total_assets = 0_u64;
-        let mut attempted = 0_u64;
-        let mut completed = 0_u64;
         loop {
             let page = market.asset_page(cursor.as_deref(), page_size).await
                 .map_err(std::io::Error::other)?;
             if page.assets.is_empty() {
                 if page.has_more {
-                    return Err("Horizon returned an empty page while advertising more assets".into());
+                    return Err("Horizon returned an empty asset page while advertising more pages".into());
                 }
                 store.persist_asset_page(&[], None, false, now_ms()?)?;
                 break;
             }
             let next_cursor = page.next_cursor.clone();
             let has_more = page.has_more;
-            let ranked = rank_assets(page.assets.clone());
-            let paths = generate_paths(&ranked, path_batch);
-            let page_assets = page.assets.len();
+            let count = page.assets.len() as u64;
             store.persist_asset_page(&page.assets, next_cursor.as_deref(), has_more, now_ms()?)?;
-            total_assets += page_assets as u64;
             page_number += 1;
-
-            let mut tasks = JoinSet::new();
-            let mut pending = paths.into_iter();
-            while tasks.len() < 2 {
-                let Some(path) = pending.next() else { break };
-                let collector = quotes.clone();
-                tasks.spawn(async move {
-                    let result = collector.triangular_cycle(&path.asset_a, &path.asset_b, input_usdc).await;
-                    (path, result)
-                });
-            }
-            loop {
-                let Some(joined) = tasks.join_next().await else { break };
-                match joined {
-                    Ok((path, Ok(quote))) if quote.complete && quote.ledger_consistency => {
-                        let fee = env::var("VESPER_ARBITRAGE_NETWORK_FEE_USDC")
-                            .ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.01);
-                        if !fee.is_finite() || !(0.0..=1.0).contains(&fee) {
-                            return Err("invalid VESPER_ARBITRAGE_NETWORK_FEE_USDC".into());
-                        }
-                        let cycle = arbitrage::CycleQuote {
-                            cycle_id: quote.cycle_id.clone(),
-                            asset_a: quote.leg1.buying_asset.clone(),
-                            asset_b: quote.leg2.buying_asset.clone(),
-                            asset_c: "USDC".into(),
-                            input_usdc: quote.input_usdc,
-                            leg1_output: quote.leg1.output_amount,
-                            leg2_input: quote.leg1.output_amount,
-                            leg2_output: quote.leg2.output_amount,
-                            leg3_input: quote.leg2.output_amount,
-                            leg3_output_usdc: quote.output_usdc,
-                            leg1_fee_bps: 0.0, leg2_fee_bps: 0.0, leg3_fee_bps: 0.0,
-                            slippage_buffer_bps: 10.0,
-                            estimated_network_fee_usdc: fee,
-                            quoted_at_ms: quote.quoted_at_ms,
-                            source: quote.source.into(),
-                        };
-                        let evaluation = arbitrage::evaluate_cycle(&cycle, quote.quoted_at_ms)
-                            .map_err(std::io::Error::other)?;
-                        let payload = json!({"path":path,"quote":quote,"evaluation":evaluation});
-                        let key = format!("{}:{}", cycle.cycle_id, cycle.quoted_at_ms);
-                        store.record_evidence(
-                            "arbitrage.discovery_candidate", "stellar_horizon_background_worker",
-                            &key, Some(cycle.quoted_at_ms), cycle.quoted_at_ms, &payload,
-                        )?;
-                        completed += 1;
-                    }
-                    Ok((_path, Ok(_))) => tracing::debug!("quote rejected: incomplete depth or ledger mismatch"),
-                    Ok((_path, Err(error))) => tracing::debug!(%error, "path quote rejected"),
-                    Err(error) => tracing::warn!(%error, "quote task failed"),
-                }
-                attempted += 1;
-                if let Some(path) = pending.next() {
-                    let collector = quotes.clone();
-                    tasks.spawn(async move {
-                        let result = collector.triangular_cycle(&path.asset_a, &path.asset_b, input_usdc).await;
-                        (path, result)
-                    });
-                }
-            }
-            tracing::info!(page_number, page_assets, ranked_assets=ranked.len(), page_paths=attempted, completed_quotes=completed, "Stellar arbitrage catalogue page scanned");
+            total_assets += count;
+            tracing::info!(page_number, count, has_more, "persisted Stellar asset catalogue page");
             cursor = next_cursor;
             if !has_more { break; }
-            tokio::time::sleep(Duration::from_millis(pause_ms)).await;
+            tokio::time::sleep(Duration::from_millis(page_pause_ms)).await;
         }
+
+        // Phase 2: build the complete globally ordered directed pair universe.
+        let stored = store.tradable_assets()?;
+        let assets = rank_assets(stored);
+        let n = assets.len() as u64;
+        let total_pairs = n.saturating_mul(n.saturating_sub(1));
+        let scan_id = format!("catalogue:{}:{}", now_ms()?, assets.len());
+        let mut offset = store.scan_cursor("arbitrage_pairs")?
+            .and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
+        if offset > total_pairs { offset = 0; }
+        let mut attempted = 0_u64;
+        let mut completed = 0_u64;
+        tracing::info!(catalogue_pages=page_number, total_assets, tradable_assets=n, total_directed_paths=total_pairs, resume_offset=offset, "starting exhaustive directed triangular path scan");
+
+        while offset < total_pairs {
+            let end = offset.saturating_add(path_batch).min(total_pairs);
+            let paths = (offset..end).map(|index| path_at(&assets, index)).collect();
+            let (batch_attempted, batch_completed) = evaluate_batch(
+                &store, &quotes, paths, input_usdc, network_fee, &scan_id,
+            ).await?;
+            attempted += batch_attempted;
+            completed += batch_completed;
+            // Advance only after every path in this batch has a durable outcome record.
+            offset = end;
+            store.set_scan_cursor("arbitrage_pairs", &offset.to_string(), now_ms()?)?;
+            tracing::info!(offset, total_pairs, batch_attempted, batch_completed, "global path batch checkpointed");
+            tokio::time::sleep(Duration::from_millis(pair_pause_ms)).await;
+        }
+        store.clear_scan_cursor("arbitrage_pairs")?;
+        let finished_at = now_ms()?;
         let summary = json!({
-            "network":"stellar-mainnet","mode":"paper_only","catalogue_pages":page_number,
-            "assets_seen":total_assets,"paths_attempted":attempted,"quotes_completed":completed,
-            "scan_completed_at_ms":now_ms()?,"coverage_note":"All Horizon asset pages were traversed. Path quotes are bounded to the configured first path batch per page; this is not yet exhaustive pairwise coverage across the complete asset universe.",
+            "network":"stellar-mainnet",
+            "mode":"paper_only",
+            "catalogue_pages":page_number,
+            "catalogue_assets_received":total_assets,
+            "tradable_assets":n,
+            "directed_paths_total":total_pairs,
+            "paths_attempted":attempted,
+            "quotes_completed":completed,
+            "scan_completed_at_ms":finished_at,
+            "coverage":"all ordered pairs of distinct catalogued credit assets, evaluated as USDC>A>B>USDC",
+            "limitations":["only assets with order-book liquidity can complete a quote","Horizon order-book snapshots must share a ledger","fee and slippage assumptions are estimates","no AMM pool routing or transaction execution simulation"],
             "authority":"read_only_no_signing_no_submission"
         });
         store.record_evidence(
-            "arbitrage.worker_scan", "stellar_horizon_background_worker",
-            &format!("scan:{}", summary["scan_completed_at_ms"]), Some(now_ms()?), now_ms()?, &summary,
+            "arbitrage.worker_scan",
+            "stellar_horizon_global_pair_worker",
+            &format!("scan:{finished_at}"),
+            Some(finished_at),
+            finished_at,
+            &summary,
         )?;
-        tracing::info!(pages=page_number, assets=total_assets, attempted, completed, "Stellar asset catalogue scan completed");
+        tracing::info!(pages=page_number, assets=n, attempted, completed, "full directed path scan completed");
         tokio::time::sleep(Duration::from_secs(cycle_pause)).await;
     }
 }

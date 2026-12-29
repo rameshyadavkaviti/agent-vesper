@@ -223,7 +223,7 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation","skill_registry","skill_runtime","stellar_live_arbitrage_quotes"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation","skill_registry","skill_runtime","stellar_live_arbitrage_quotes","stellar_triangular_path_discovery"],
         "capabilities_disabled":["research","wallet_signing","trade_execution","scheduler"],
         "financial_execution":"locked","kill_switch_active":s.kill_switch_active,"wallet_connected":false
     })))
@@ -250,6 +250,7 @@ async fn capabilities(
             {"id":"walk_forward_validation","name":"Chronological out-of-sample strategy validation","enabled":true,"stage":"implemented","authority":"simulation-only"},
             {"id":"risk_policy","name":"Hypothetical order risk checks","enabled":true,"stage":"implemented","authority":"simulation-only"},
             {"id":"stellar_read","name":"Stellar Horizon public data read","enabled":true,"stage":"implemented","authority":"read-only"},
+            {"id":"stellar_triangular_path_discovery","name":"Bounded Stellar triangular path discovery and paper evaluation","enabled":true,"stage":"initial","authority":"read-only-simulation-only"},
             {"id":"stellar_assets","name":"Paginated Stellar asset catalogue scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_operations","name":"Incremental global Stellar operations scanner","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"stellar_liquidity_pools","name":"Paginated Stellar liquidity pool scanner","enabled":true,"stage":"implemented","authority":"read-only"},

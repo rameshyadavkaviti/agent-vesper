@@ -1,3 +1,4 @@
+mod arbitrage;
 mod market;
 mod reasoning;
 mod risk;
@@ -280,6 +281,46 @@ async fn create_event(
     })?;
     Ok((StatusCode::CREATED, Json(json!({"event":event}))))
 }
+async fn arbitrage_evaluate(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(quote): Json<arbitrage::CycleQuote>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
+    let evaluation = arbitrage::evaluate_cycle(&quote, now)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let payload = serde_json::to_value(&evaluation)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let source_key = format!("{}:{}", quote.cycle_id, quote.quoted_at_ms);
+    let store = s.store.clone();
+    let saved = payload.clone();
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "arbitrage.paper_evaluation",
+            "vesper_triangular_arbitrage_v1",
+            &source_key,
+            Some(now),
+            now,
+            &saved,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::error!(%error, "arbitrage paper evaluation persistence failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    Ok(Json(json!({
+        "evaluation":payload,
+        "input_provenance":"caller_supplied_path_quotes",
+        "warning":"This endpoint evaluates supplied quotes only. It does not discover paths, verify order-book depth, sign, or submit transactions."
+    })))
+}
+
 async fn market_xlm_usdc(
     State(s): State<Arc<AppState>>,
     h: HeaderMap,
@@ -1345,6 +1386,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
+        .route("/v1/arbitrage/evaluate", post(arbitrage_evaluate))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/stellar/operations/scan", get(scan_stellar_operations))

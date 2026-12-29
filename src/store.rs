@@ -253,6 +253,12 @@ impl EventStore {
         Ok(changed)
     }
 
+    pub fn clear_asset_catalogue(&self) -> rusqlite::Result<()> {
+        let db = self.connect()?;
+        db.execute("DELETE FROM stellar_assets", [])?;
+        Ok(())
+    }
+
     pub fn clear_scan_cursor(&self, stream: &str) -> rusqlite::Result<()> {
         let db = self.connect()?;
         db.execute("DELETE FROM stellar_scan_state WHERE stream=?1", [stream])?;

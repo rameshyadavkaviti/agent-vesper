@@ -52,8 +52,9 @@ pub fn evaluate_cycle(quote: &CycleQuote, now_ms: i64) -> Result<CycleEvaluation
         || quote.cycle_id.len() > 100
         || quote.source.trim().is_empty()
         || quote.source.len() > 200
-        || [ &quote.asset_a, &quote.asset_b, &quote.asset_c ]
-            .iter().any(|a| a.trim().is_empty() || a.len() > 100)
+        || [&quote.asset_a, &quote.asset_b, &quote.asset_c]
+            .iter()
+            .any(|a| a.trim().is_empty() || a.len() > 100)
         || quote.asset_a == quote.asset_b
         || quote.asset_b == quote.asset_c
         || quote.asset_c == quote.asset_a
@@ -81,20 +82,29 @@ pub fn evaluate_cycle(quote: &CycleQuote, now_ms: i64) -> Result<CycleEvaluation
         || quote.leg2_output <= 0.0
         || quote.leg3_input <= 0.0
         || quote.leg3_output_usdc <= 0.0
-        || [quote.leg1_fee_bps, quote.leg2_fee_bps, quote.leg3_fee_bps, quote.slippage_buffer_bps]
-            .iter().any(|v| *v > 1_000.0)
+        || [
+            quote.leg1_fee_bps,
+            quote.leg2_fee_bps,
+            quote.leg3_fee_bps,
+            quote.slippage_buffer_bps,
+        ]
+        .iter()
+        .any(|v| *v > 1_000.0)
         || quote.estimated_network_fee_usdc > quote.input_usdc
     {
         return Err("invalid_quote_values");
     }
 
-    let quote_age_ms = now_ms.checked_sub(quote.quoted_at_ms).ok_or("invalid_quote_time")?;
+    let quote_age_ms = now_ms
+        .checked_sub(quote.quoted_at_ms)
+        .ok_or("invalid_quote_time")?;
     if quote_age_ms < 0 {
         return Err("quote_from_future");
     }
     let chain_tolerance = 1e-8_f64;
     if (quote.leg2_input - quote.leg1_output).abs() > chain_tolerance * quote.leg1_output.max(1.0)
-        || (quote.leg3_input - quote.leg2_output).abs() > chain_tolerance * quote.leg2_output.max(1.0)
+        || (quote.leg3_input - quote.leg2_output).abs()
+            > chain_tolerance * quote.leg2_output.max(1.0)
     {
         return Err("cycle_leg_amount_mismatch");
     }
@@ -113,7 +123,8 @@ pub fn evaluate_cycle(quote: &CycleQuote, now_ms: i64) -> Result<CycleEvaluation
     ];
     let estimated_fees = quote.input_usdc * fee_rates.iter().sum::<f64>();
     let slippage_reserve = quote.input_usdc * quote.slippage_buffer_bps * 3.0 / 10_000.0;
-    let net_profit = gross_profit - estimated_fees - slippage_reserve - quote.estimated_network_fee_usdc;
+    let net_profit =
+        gross_profit - estimated_fees - slippage_reserve - quote.estimated_network_fee_usdc;
     let net_return_pct = net_profit / quote.input_usdc * 100.0;
 
     if !gross_profit.is_finite()
@@ -136,7 +147,11 @@ pub fn evaluate_cycle(quote: &CycleQuote, now_ms: i64) -> Result<CycleEvaluation
         reasons.push("net_profit_not_positive_after_costs");
     }
 
-    let status = if reasons.is_empty() { "paper_candidate" } else { "rejected" };
+    let status = if reasons.is_empty() {
+        "paper_candidate"
+    } else {
+        "rejected"
+    };
     Ok(CycleEvaluation {
         schema_version: "1.0",
         strategy_id: "stellar.triangular_arbitrage",
@@ -198,7 +213,11 @@ mod tests {
         q.leg3_output_usdc = 100.1;
         let result = evaluate_cycle(&q, 11_000).unwrap();
         assert_eq!(result.status, "rejected");
-        assert!(result.reasons.contains(&"net_profit_not_positive_after_costs"));
+        assert!(
+            result
+                .reasons
+                .contains(&"net_profit_not_positive_after_costs")
+        );
     }
 
     #[test]
@@ -212,14 +231,23 @@ mod tests {
     fn enforces_ten_percent_paper_allocation() {
         let mut q = quote();
         q.input_usdc = 100.01;
-        assert!(matches!(evaluate_cycle(&q, 11_000), Err("cycle_exceeds_paper_allocation_limit")));
+        assert!(matches!(
+            evaluate_cycle(&q, 11_000),
+            Err("cycle_exceeds_paper_allocation_limit")
+        ));
     }
 
     #[test]
     fn rejects_future_quotes_and_invalid_assets() {
-        assert!(matches!(evaluate_cycle(&quote(), 9_999), Err("quote_from_future")));
+        assert!(matches!(
+            evaluate_cycle(&quote(), 9_999),
+            Err("quote_from_future")
+        ));
         let mut q = quote();
         q.asset_c = q.asset_a.clone();
-        assert!(matches!(evaluate_cycle(&q, 11_000), Err("invalid_cycle_identity")));
+        assert!(matches!(
+            evaluate_cycle(&q, 11_000),
+            Err("invalid_cycle_identity")
+        ));
     }
 }

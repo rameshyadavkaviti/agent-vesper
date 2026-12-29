@@ -291,10 +291,10 @@ async fn arbitrage_evaluate(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .as_millis() as i64;
-    let evaluation = arbitrage::evaluate_cycle(&quote, now)
-        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-    let payload = serde_json::to_value(&evaluation)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let evaluation =
+        arbitrage::evaluate_cycle(&quote, now).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let payload =
+        serde_json::to_value(&evaluation).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let source_key = format!("{}:{}", quote.cycle_id, quote.quoted_at_ms);
     let store = s.store.clone();
     let saved = payload.clone();

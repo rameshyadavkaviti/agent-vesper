@@ -39,7 +39,7 @@ pub fn rank_assets(mut assets: Vec<StellarAsset>) -> Vec<AssetInput> {
             .then_with(|| a.asset_issuer.cmp(&b.asset_issuer))
     });
     let mut seen = std::collections::HashSet::new();
-    assets
+    let mut ranked = assets
         .into_iter()
         .filter_map(|asset| {
             let key = format!("{}:{}", asset.asset_code, asset.asset_issuer);
@@ -51,7 +51,11 @@ pub fn rank_assets(mut assets: Vec<StellarAsset>) -> Vec<AssetInput> {
                 issuer: Some(asset.asset_issuer),
             })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // Native XLM is not returned by Horizon's credit-asset catalogue, but it is
+    // a core Stellar DEX asset and must participate in triangular path discovery.
+    ranked.insert(0, AssetInput { code: None, issuer: None });
+    ranked
 }
 
 pub fn generate_paths(assets: &[AssetInput], max_paths: usize) -> Vec<TriangularPath> {
@@ -121,8 +125,9 @@ mod tests {
             asset("AAA", "G222"),
             asset("USDC", "G333"),
         ]);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].issuer.as_deref(), Some("G111"));
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].code, None);
+        assert_eq!(items[1].issuer.as_deref(), Some("G111"));
     }
 
     #[test]

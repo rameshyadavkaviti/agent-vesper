@@ -9,6 +9,7 @@ services:
     init: true
     environment:
       STELLAR_HORIZON_URL: ${STELLAR_HORIZON_URL:-https://horizon.stellar.org}
+      VESPER_DATA_DIR: /data/arbitrage-worker
       VESPER_ARBITRAGE_WORKER_DATA_DIR: /data/arbitrage-worker
       VESPER_ARBITRAGE_PAGE_SIZE: ${VESPER_ARBITRAGE_PAGE_SIZE:-100}
       VESPER_ARBITRAGE_PATH_BATCH: ${VESPER_ARBITRAGE_PATH_BATCH:-50}

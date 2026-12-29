@@ -43,19 +43,32 @@ pub fn rank_assets(mut assets: Vec<StellarAsset>) -> Vec<AssetInput> {
 
 pub fn generate_paths(assets: &[AssetInput], max_paths: usize) -> Vec<TriangularPath> {
     let mut paths = Vec::new();
-    for (i, a) in assets.iter().enumerate() {
-        for (j, b) in assets.iter().enumerate() {
-            if i == j { continue; }
-            let a_label = a.code.as_deref().unwrap_or("XLM");
-            let a_issuer = a.issuer.as_deref().unwrap_or("native");
-            let b_label = b.code.as_deref().unwrap_or("XLM");
-            let b_issuer = b.issuer.as_deref().unwrap_or("native");
+    let limit = max_paths.min(DiscoveryLimits::MAX_PATHS);
+    for i in 0..assets.len() {
+        for j in (i + 1)..assets.len() {
+            let a = &assets[i];
+            let b = &assets[j];
+            let label = |asset: &AssetInput| {
+                format!(
+                    "{}:{}",
+                    asset.code.as_deref().unwrap_or("XLM"),
+                    asset.issuer.as_deref().unwrap_or("native")
+                )
+            };
+            let a_label = label(a);
+            let b_label = label(b);
             paths.push(TriangularPath {
                 asset_a: a.clone(),
                 asset_b: b.clone(),
-                path_id: format!("USDC>{a_label}:{a_issuer}>{b_label}:{b_issuer}>USDC"),
+                path_id: format!("USDC>{a_label}>{b_label}>USDC"),
             });
-            if paths.len() >= max_paths.min(DiscoveryLimits::MAX_PATHS) { return paths; }
+            if paths.len() >= limit { return paths; }
+            paths.push(TriangularPath {
+                asset_a: b.clone(),
+                asset_b: a.clone(),
+                path_id: format!("USDC>{b_label}>{a_label}>USDC"),
+            });
+            if paths.len() >= limit { return paths; }
         }
     }
     paths

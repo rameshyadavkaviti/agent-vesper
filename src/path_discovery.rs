@@ -54,7 +54,13 @@ pub fn rank_assets(mut assets: Vec<StellarAsset>) -> Vec<AssetInput> {
         .collect::<Vec<_>>();
     // Native XLM is not returned by Horizon's credit-asset catalogue, but it is
     // a core Stellar DEX asset and must participate in triangular path discovery.
-    ranked.insert(0, AssetInput { code: None, issuer: None });
+    ranked.insert(
+        0,
+        AssetInput {
+            code: None,
+            issuer: None,
+        },
+    );
     ranked
 }
 

@@ -313,10 +313,56 @@ async fn arbitrage_live_quote(
     if !quote.ledger_consistency {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
+    let network_fee = env::var("VESPER_ARBITRAGE_NETWORK_FEE_USDC")
+        .ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.01);
+    if !network_fee.is_finite() || network_fee < 0.0 || network_fee > 1.0 {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let evaluation_input = arbitrage::CycleQuote {
+        cycle_id: quote.cycle_id.clone(),
+        asset_a: quote.leg1.buying_asset.clone(),
+        asset_b: quote.leg2.buying_asset.clone(),
+        asset_c: "USDC".into(),
+        input_usdc: quote.input_usdc,
+        leg1_output: quote.leg1.output_amount,
+        leg2_input: quote.leg1.output_amount,
+        leg2_output: quote.leg2.output_amount,
+        leg3_input: quote.leg2.output_amount,
+        leg3_output_usdc: quote.output_usdc,
+        leg1_fee_bps: 0.0,
+        leg2_fee_bps: 0.0,
+        leg3_fee_bps: 0.0,
+        slippage_buffer_bps: 10.0,
+        estimated_network_fee_usdc: network_fee,
+        quoted_at_ms: quote.quoted_at_ms,
+        source: quote.source.into(),
+    };
+    let evaluation = arbitrage::evaluate_cycle(&evaluation_input, quote.quoted_at_ms)
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let payload = serde_json::to_value(&evaluation).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let store = s.store.clone();
+    let saved = payload.clone();
+    let observed_at = quote.quoted_at_ms;
+    tokio::task::spawn_blocking(move || {
+        store.record_evidence(
+            "arbitrage.live_paper_evaluation",
+            "stellar_horizon_three_leg_orderbook",
+            &evaluation_input.cycle_id,
+            Some(observed_at),
+            observed_at,
+            &saved,
+        )
+    }).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+      .map_err(|error| {
+          tracing::error!(%error, "live arbitrage evidence persistence failed");
+          StatusCode::SERVICE_UNAVAILABLE
+      })?;
     Ok(Json(json!({
         "quote":quote,
+        "evaluation":payload,
         "execution":"disabled",
-        "warning":"Depth-complete read-only quotes only. This endpoint does not submit transactions."
+        "cost_assumptions":{"per_leg_dex_fee_bps":0.0,"slippage_buffer_bps":10.0,"estimated_network_fee_usdc":network_fee},
+        "warning":"Read-only order-book quotes are depth-complete and ledger-consistent. Costs are conservative estimates, not execution guarantees."
     })))
 }
 

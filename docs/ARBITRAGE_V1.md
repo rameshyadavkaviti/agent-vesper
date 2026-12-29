@@ -65,3 +65,13 @@ Requires existing bearer-token authentication. Input is a three-leg quote bundle
 7. Only after independent review, consider any separately authorized execution design.
 
 The 1,000 USDC amount is virtual accounting capital only. The evaluator's 100 USDC per-cycle cap is a conservative initial simulation limit, not a live risk policy.
+
+## Automatic triangular path discovery
+
+`GET /v1/arbitrage/discover?asset_limit=30&max_paths=20&input_usdc=25`
+
+The authenticated endpoint reads one bounded Horizon asset-catalogue page, ranks credit assets by authorized-account count (then liquidity-pool count and canonical identity), removes duplicate code+issuer pairs and USDC, and generates directed USDC → A → B → USDC paths. It evaluates a bounded number of paths with at most four concurrent cycle collectors. Each cycle requires three complete order books and a consistent Horizon ledger. Successful evaluations are sorted by estimated net paper profit and persisted to the Evidence Store.
+
+Bounds: asset_limit 3–100, max_paths 1–50, input_usdc greater than zero and at most 100. Only one catalogue page is scanned per invocation; this is not global asset coverage. Paths with incomplete depth, missing books, ledger mismatch, or quote failures are omitted and logged. Results remain paper-only and use the existing explicit cost assumptions. No signing or transaction submission is possible.
+
+This is a bounded first automatic-discovery implementation, not an exhaustive market-wide scanner. Full-catalogue pagination, durable discovery cursors, quote caching, historical opportunity replay, and measured fee modelling remain future gates.

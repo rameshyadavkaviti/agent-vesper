@@ -33,6 +33,7 @@ pub fn rank_assets(mut assets: Vec<StellarAsset>) -> Vec<AssetInput> {
             .then_with(|| a.asset_code.cmp(&b.asset_code))
             .then_with(|| a.asset_issuer.cmp(&b.asset_issuer))
     });
+    assets.truncate(DiscoveryLimits::MAX_ASSETS);
     let mut seen = std::collections::HashSet::new();
     assets.into_iter().filter_map(|asset| {
         let key = format!("{}:{}", asset.asset_code, asset.asset_issuer);

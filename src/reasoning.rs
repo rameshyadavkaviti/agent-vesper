@@ -159,8 +159,8 @@ struct Finding {
 }
 
 pub fn assess(input: &Value) -> Result<Value, String> {
-    let request: ReasoningInput =
-        serde_json::from_value(input.clone()).map_err(|_| "invalid_reasoning_record".to_string())?;
+    let request: ReasoningInput = serde_json::from_value(input.clone())
+        .map_err(|_| "invalid_reasoning_record".to_string())?;
     validate_shape(&request)?;
     let mut findings = Vec::new();
     let evidence: HashMap<&str, &Evidence> = request
@@ -200,7 +200,11 @@ pub fn assess(input: &Value) -> Result<Value, String> {
             EvidenceStatus::Stale | EvidenceStatus::Unknown => {
                 findings.push(Finding {
                     code: "evidence_not_current",
-                    severity: if request.risk_level.is_high() { "critical" } else { "warning" },
+                    severity: if request.risk_level.is_high() {
+                        "critical"
+                    } else {
+                        "warning"
+                    },
                     detail: format!("Evidence {id} is {:?}.", item.status).to_lowercase(),
                     references: vec![(*id).to_string()],
                 });
@@ -214,7 +218,11 @@ pub fn assess(input: &Value) -> Result<Value, String> {
         if item.tier == EvidenceTier::Unverified {
             findings.push(Finding {
                 code: "unverified_evidence",
-                severity: if request.risk_level.is_high() { "critical" } else { "warning" },
+                severity: if request.risk_level.is_high() {
+                    "critical"
+                } else {
+                    "warning"
+                },
                 detail: format!("Evidence {id} is explicitly marked unverified."),
                 references: vec![(*id).to_string()],
             });
@@ -226,7 +234,11 @@ pub fn assess(input: &Value) -> Result<Value, String> {
         }
     }
 
-    if request.subproblems.iter().any(|node| node.status == WorkStatus::Blocked) {
+    if request
+        .subproblems
+        .iter()
+        .any(|node| node.status == WorkStatus::Blocked)
+    {
         hard_abstain = true;
         findings.push(Finding {
             code: "blocked_subproblem",
@@ -239,7 +251,11 @@ pub fn assess(input: &Value) -> Result<Value, String> {
                 .map(|node| node.id.clone())
                 .collect(),
         });
-    } else if request.subproblems.iter().any(|node| node.status == WorkStatus::Open) {
+    } else if request
+        .subproblems
+        .iter()
+        .any(|node| node.status == WorkStatus::Open)
+    {
         review_required = true;
         findings.push(Finding {
             code: "open_subproblem",
@@ -263,7 +279,11 @@ pub fn assess(input: &Value) -> Result<Value, String> {
     if !material_unresolved.is_empty() {
         findings.push(Finding {
             code: "unresolved_contradiction",
-            severity: if request.risk_level.is_high() { "critical" } else { "warning" },
+            severity: if request.risk_level.is_high() {
+                "critical"
+            } else {
+                "warning"
+            },
             detail: "One or more reported contradictions remain unresolved.".into(),
             references: material_unresolved.clone(),
         });
@@ -288,8 +308,15 @@ pub fn assess(input: &Value) -> Result<Value, String> {
         if hypothesis.independent_check.result == VerificationResult::NotAttempted {
             findings.push(Finding {
                 code: "independent_verification_missing",
-                severity: if request.risk_level.is_high() { "critical" } else { "warning" },
-                detail: format!("Hypothesis {} has no completed independent check.", hypothesis.id),
+                severity: if request.risk_level.is_high() {
+                    "critical"
+                } else {
+                    "warning"
+                },
+                detail: format!(
+                    "Hypothesis {} has no completed independent check.",
+                    hypothesis.id
+                ),
                 references: vec![hypothesis.id.clone()],
             });
             if request.risk_level.is_high() {
@@ -305,7 +332,10 @@ pub fn assess(input: &Value) -> Result<Value, String> {
             findings.push(Finding {
                 code: "selected_hypothesis_refuted",
                 severity: "critical",
-                detail: format!("Selected hypothesis {} was contradicted by its check.", hypothesis.id),
+                detail: format!(
+                    "Selected hypothesis {} was contradicted by its check.",
+                    hypothesis.id
+                ),
                 references: vec![hypothesis.id.clone()],
             });
         }
@@ -354,7 +384,8 @@ pub fn assess(input: &Value) -> Result<Value, String> {
         });
     }
 
-    let calibration_attested = request.calibration.status == CalibrationStatus::OutOfSampleValidated;
+    let calibration_attested =
+        request.calibration.status == CalibrationStatus::OutOfSampleValidated;
     if calibration_attested {
         for id in &request.calibration.evidence_ids {
             if !evidence.contains_key(id.as_str()) {
@@ -425,7 +456,10 @@ fn validate_shape(request: &ReasoningInput) -> Result<(), String> {
         || request.hypotheses.is_empty()
         || request.hypotheses.len() > MAX_HYPOTHESES
         || request.contradictions.len() > MAX_CONTRADICTIONS
-        || request.failure_modes.iter().any(|s| s.trim().is_empty() || s.len() > 1_000)
+        || request
+            .failure_modes
+            .iter()
+            .any(|s| s.trim().is_empty() || s.len() > 1_000)
     {
         return Err("reasoning_record_limit_exceeded".into());
     }
@@ -464,8 +498,14 @@ fn validate_shape(request: &ReasoningInput) -> Result<(), String> {
             || !item.confidence.is_finite()
             || !(0.0..=1.0).contains(&item.confidence)
             || !hypothesis_ids.insert(item.id.as_str())
-            || item.assumptions.iter().any(|s| s.trim().is_empty() || s.len() > 1_000)
-            || item.invalidation_conditions.iter().any(|s| s.trim().is_empty() || s.len() > 1_000)
+            || item
+                .assumptions
+                .iter()
+                .any(|s| s.trim().is_empty() || s.len() > 1_000)
+            || item
+                .invalidation_conditions
+                .iter()
+                .any(|s| s.trim().is_empty() || s.len() > 1_000)
             || item.independent_check.method.len() > 1_000
         {
             return Err("invalid_or_duplicate_hypothesis".into());
@@ -494,11 +534,16 @@ fn validate_shape(request: &ReasoningInput) -> Result<(), String> {
     match request.calibration.status {
         CalibrationStatus::Uncalibrated => {}
         CalibrationStatus::OutOfSampleValidated => {
-            if request.calibration.scope.as_deref().is_none_or(str::is_empty)
+            if request
+                .calibration
+                .scope
+                .as_deref()
+                .is_none_or(str::is_empty)
                 || request.calibration.resolved_sample_count.unwrap_or(0) == 0
-                || request.calibration.brier_score.is_none_or(|score| {
-                    !score.is_finite() || !(0.0..=1.0).contains(&score)
-                })
+                || request
+                    .calibration
+                    .brier_score
+                    .is_none_or(|score| !score.is_finite() || !(0.0..=1.0).contains(&score))
             {
                 return Err("invalid_calibration_metadata".into());
             }
@@ -517,7 +562,8 @@ fn validate_shape(request: &ReasoningInput) -> Result<(), String> {
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 80
-        && id.bytes()
+        && id
+            .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
@@ -535,7 +581,10 @@ fn validate_dag(nodes: &[Subproblem]) -> Result<(), String> {
                 return Err("duplicate_subproblem_dependency".into());
             }
             *indegree.get_mut(node.id.as_str()).expect("validated node") += 1;
-            children.entry(dependency.as_str()).or_default().push(node.id.as_str());
+            children
+                .entry(dependency.as_str())
+                .or_default()
+                .push(node.id.as_str());
         }
     }
     let mut ready: VecDeque<&str> = indegree
@@ -638,14 +687,20 @@ mod tests {
     fn dependency_cycle_is_rejected() {
         let mut input = record();
         input["subproblems"][0]["depends_on"] = json!(["p2"]);
-        assert_eq!(assess(&input).unwrap_err(), "cyclic_subproblem_dependencies");
+        assert_eq!(
+            assess(&input).unwrap_err(),
+            "cyclic_subproblem_dependencies"
+        );
     }
 
     #[test]
     fn unknown_evidence_reference_is_rejected() {
         let mut input = record();
         input["hypotheses"][0]["supporting_evidence_ids"] = json!(["missing"]);
-        assert_eq!(assess(&input).unwrap_err(), "unknown_evidence_reference:missing");
+        assert_eq!(
+            assess(&input).unwrap_err(),
+            "unknown_evidence_reference:missing"
+        );
     }
 
     #[test]

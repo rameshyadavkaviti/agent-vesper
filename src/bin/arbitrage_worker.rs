@@ -11,7 +11,7 @@ mod store;
 
 use live_quotes::LiveQuoteCollector;
 use market::MarketClient;
-use path_discovery::{rank_assets, TriangularPath};
+use path_discovery::{TriangularPath, rank_assets};
 use serde_json::json;
 use std::{env, path::PathBuf, time::Duration};
 use store::EventStore;
@@ -61,7 +61,9 @@ async fn evaluate_batch(
         let Some(path) = pending.next() else { break };
         let quotes = collector.clone();
         tasks.spawn(async move {
-            let result = quotes.triangular_cycle(&path.asset_a, &path.asset_b, input_usdc).await;
+            let result = quotes
+                .triangular_cycle(&path.asset_a, &path.asset_b, input_usdc)
+                .await;
             (path, result)
         });
     }
@@ -89,10 +91,13 @@ async fn evaluate_batch(
                     quoted_at_ms: quote.quoted_at_ms,
                     source: quote.source.into(),
                 };
-                let evaluation = arbitrage::evaluate_cycle(&cycle, now_ms()?)
-                    .map_err(std::io::Error::other)?;
+                let evaluation =
+                    arbitrage::evaluate_cycle(&cycle, now_ms()?).map_err(std::io::Error::other)?;
                 completed += 1;
-                (json!({"path":path.clone(),"quote":quote,"evaluation":evaluation}), cycle.quoted_at_ms)
+                (
+                    json!({"path":path.clone(),"quote":quote,"evaluation":evaluation}),
+                    cycle.quoted_at_ms,
+                )
             }
             Ok(quote) => (
                 json!({"path":path.clone(),"rejection":"incomplete_depth_or_ledger_mismatch","quote":quote}),
@@ -115,7 +120,9 @@ async fn evaluate_batch(
         if let Some(path) = pending.next() {
             let quotes = collector.clone();
             tasks.spawn(async move {
-                let result = quotes.triangular_cycle(&path.asset_a, &path.asset_b, input_usdc).await;
+                let result = quotes
+                    .triangular_cycle(&path.asset_a, &path.asset_b, input_usdc)
+                    .await;
                 (path, result)
             });
         }
@@ -137,25 +144,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let market = MarketClient::new(horizon.clone()).map_err(std::io::Error::other)?;
     let quotes = LiveQuoteCollector::new(horizon).map_err(std::io::Error::other)?;
     let page_size = env::var("VESPER_ARBITRAGE_PAGE_SIZE")
-        .ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(100).clamp(10, 200);
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(100)
+        .clamp(10, 200);
     let path_batch = env::var("VESPER_ARBITRAGE_PATH_BATCH")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(50).clamp(1, 50);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(50)
+        .clamp(1, 50);
     let input_usdc = env::var("VESPER_ARBITRAGE_INPUT_USDC")
-        .ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(25.0);
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(25.0);
     if !input_usdc.is_finite() || !(0.0..=100.0).contains(&input_usdc) || input_usdc == 0.0 {
         return Err("VESPER_ARBITRAGE_INPUT_USDC must be >0 and <=100".into());
     }
     let network_fee = env::var("VESPER_ARBITRAGE_NETWORK_FEE_USDC")
-        .ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.01);
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.01);
     if !network_fee.is_finite() || !(0.0..=1.0).contains(&network_fee) {
         return Err("VESPER_ARBITRAGE_NETWORK_FEE_USDC must be between 0 and 1".into());
     }
     let page_pause_ms = env::var("VESPER_ARBITRAGE_PAGE_PAUSE_MS")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(1_000).clamp(250, 60_000);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(1_000)
+        .clamp(250, 60_000);
     let pair_pause_ms = env::var("VESPER_ARBITRAGE_PAIR_PAUSE_MS")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(500).clamp(100, 60_000);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(500)
+        .clamp(100, 60_000);
     let cycle_pause = env::var("VESPER_ARBITRAGE_RESCAN_PAUSE_SECS")
-        .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(900).clamp(60, 86_400);
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(900)
+        .clamp(60, 86_400);
     tracing_subscriber::fmt()
         .with_env_filter(env::var("RUST_LOG").unwrap_or_else(|_| "info".into()))
         .init();
@@ -172,11 +198,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 store.clear_asset_catalogue()?;
             }
             loop {
-                let page = market.asset_page(cursor.as_deref(), page_size).await
+                let page = market
+                    .asset_page(cursor.as_deref(), page_size)
+                    .await
                     .map_err(std::io::Error::other)?;
                 if page.assets.is_empty() {
                     if page.has_more {
-                        return Err("Horizon returned an empty asset page while advertising more pages".into());
+                        return Err(
+                            "Horizon returned an empty asset page while advertising more pages"
+                                .into(),
+                        );
                     }
                     store.persist_asset_page(&[], None, false, now_ms()?)?;
                     break;
@@ -184,12 +215,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let next_cursor = page.next_cursor.clone();
                 let has_more = page.has_more;
                 let count = page.assets.len() as u64;
-                store.persist_asset_page(&page.assets, next_cursor.as_deref(), has_more, now_ms()?)?;
+                store.persist_asset_page(
+                    &page.assets,
+                    next_cursor.as_deref(),
+                    has_more,
+                    now_ms()?,
+                )?;
                 page_number += 1;
                 total_assets += count;
-                tracing::info!(page_number, count, has_more, "persisted Stellar asset catalogue page");
+                tracing::info!(
+                    page_number,
+                    count,
+                    has_more,
+                    "persisted Stellar asset catalogue page"
+                );
                 cursor = next_cursor;
-                if !has_more { break; }
+                if !has_more {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(page_pause_ms)).await;
             }
         } else {
@@ -202,25 +245,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let assets = rank_assets(stored);
         let n = assets.len() as u64;
         let total_pairs = n.saturating_mul(n.saturating_sub(1));
-        let mut offset = store.scan_cursor("arbitrage_pairs")?
-            .and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
-        if offset > total_pairs { offset = 0; }
+        let mut offset = store
+            .scan_cursor("arbitrage_pairs")?
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        if offset > total_pairs {
+            offset = 0;
+        }
         let mut attempted = 0_u64;
         let mut completed = 0_u64;
-        tracing::info!(catalogue_pages=page_number, total_assets, tradable_assets=n, total_directed_paths=total_pairs, resume_offset=offset, "starting exhaustive directed triangular path scan");
+        tracing::info!(
+            catalogue_pages = page_number,
+            total_assets,
+            tradable_assets = n,
+            total_directed_paths = total_pairs,
+            resume_offset = offset,
+            "starting exhaustive directed triangular path scan"
+        );
 
         while offset < total_pairs {
             let end = offset.saturating_add(path_batch).min(total_pairs);
             let paths = (offset..end).map(|index| path_at(&assets, index)).collect();
-            let (batch_attempted, batch_completed) = evaluate_batch(
-                &store, &quotes, paths, input_usdc, network_fee,
-            ).await?;
+            let (batch_attempted, batch_completed) =
+                evaluate_batch(&store, &quotes, paths, input_usdc, network_fee).await?;
             attempted += batch_attempted;
             completed += batch_completed;
             // Advance only after every path in this batch has a durable outcome record.
             offset = end;
             store.set_scan_cursor("arbitrage_pairs", &offset.to_string(), now_ms()?)?;
-            tracing::info!(offset, total_pairs, batch_attempted, batch_completed, "global path batch checkpointed");
+            tracing::info!(
+                offset,
+                total_pairs,
+                batch_attempted,
+                batch_completed,
+                "global path batch checkpointed"
+            );
             tokio::time::sleep(Duration::from_millis(pair_pause_ms)).await;
         }
         store.clear_scan_cursor("arbitrage_pairs")?;
@@ -247,7 +306,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             finished_at,
             &summary,
         )?;
-        tracing::info!(pages=page_number, assets=n, attempted, completed, "full directed path scan completed");
+        tracing::info!(
+            pages = page_number,
+            assets = n,
+            attempted,
+            completed,
+            "full directed path scan completed"
+        );
         tokio::time::sleep(Duration::from_secs(cycle_pause)).await;
     }
 }
@@ -259,15 +324,33 @@ mod tests {
     #[test]
     fn path_index_covers_every_directed_distinct_pair_once() {
         let assets = vec![
-            live_quotes::AssetInput { code: Some("AAA".into()), issuer: Some("G111".into()) },
-            live_quotes::AssetInput { code: Some("BBB".into()), issuer: Some("G222".into()) },
-            live_quotes::AssetInput { code: Some("CCC".into()), issuer: Some("G333".into()) },
+            live_quotes::AssetInput {
+                code: Some("AAA".into()),
+                issuer: Some("G111".into()),
+            },
+            live_quotes::AssetInput {
+                code: Some("BBB".into()),
+                issuer: Some("G222".into()),
+            },
+            live_quotes::AssetInput {
+                code: Some("CCC".into()),
+                issuer: Some("G333".into()),
+            },
         ];
-        let paths = (0..6).map(|index| path_at(&assets, index)).collect::<Vec<_>>();
-        let ids = paths.iter().map(|path| path.path_id.clone()).collect::<std::collections::HashSet<_>>();
+        let paths = (0..6)
+            .map(|index| path_at(&assets, index))
+            .collect::<Vec<_>>();
+        let ids = paths
+            .iter()
+            .map(|path| path.path_id.clone())
+            .collect::<std::collections::HashSet<_>>();
         assert_eq!(paths.len(), 6);
         assert_eq!(ids.len(), 6);
-        assert!(paths.iter().all(|path| path.asset_a.code != path.asset_b.code));
+        assert!(
+            paths
+                .iter()
+                .all(|path| path.asset_a.code != path.asset_b.code)
+        );
         assert!(ids.contains("USDC>AAA:G111>BBB:G222>USDC"));
         assert!(ids.contains("USDC>BBB:G222>AAA:G111>USDC"));
         assert!(ids.contains("USDC>CCC:G333>BBB:G222>USDC"));

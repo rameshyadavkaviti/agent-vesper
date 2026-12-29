@@ -74,12 +74,12 @@ The authenticated endpoint reads one bounded Horizon asset-catalogue page, ranks
 
 Bounds: asset_limit 3–100, max_paths 1–50, input_usdc greater than zero and at most 100. Only one catalogue page is scanned per invocation; this is not global asset coverage. Paths with incomplete depth, missing books, ledger mismatch, or quote failures are omitted and logged. Results remain paper-only and use the existing explicit cost assumptions. No signing or transaction submission is possible.
 
-This is a bounded first automatic-discovery implementation, not an exhaustive market-wide scanner. Full-catalogue pagination, durable discovery cursors, quote caching, historical opportunity replay, and measured fee modelling remain future gates.
+This HTTP endpoint remains a bounded, single-page discovery request. The separate persistent worker described below performs full catalogue pagination and global directed-pair scanning. Quote caching, historical opportunity replay, and measured fee modelling remain future gates.
 
 
 ## Persistent read-only discovery worker
 
-A standalone Rust worker binary is available as `arbitrage_worker`. It traverses every Horizon `/assets` page, persists the catalogue in SQLite, and then evaluates the complete directed pair universe across all stored credit assets. For N eligible credit assets, it attempts N × (N−1) routes of the form USDC → A → B → USDC. Asset pagination and pair-batch progress are checkpointed in SQLite.
+A standalone Rust worker binary is available as `arbitrage_worker`. It traverses every Horizon `/assets` page, persists the catalogue in SQLite, and then evaluates the complete directed pair universe across all stored credit assets. It ranks the catalogue globally by Horizon-reported authorized account count and liquidity-pool count before canonical de-duplication. For N eligible credit assets, it attempts N × (N−1) routes of the form USDC → A → B → USDC. Asset pagination and pair-batch progress are checkpointed in SQLite.
 
 Run locally or on a Linux VPS with Docker Compose:
 

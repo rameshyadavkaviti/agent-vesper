@@ -132,7 +132,7 @@ impl SkillEngine {
         if m.name.trim().is_empty() || m.name.len() > 100 || m.description.len() > 1000 {
             return Err("invalid_skill_metadata".into());
         }
-        if m.handler != "core.ping" {
+        if m.handler != "core.ping" && m.handler != "reasoning.assess" {
             return Err("handler_not_allowlisted".into());
         }
         if m.permissions != vec!["core.read".to_string()] {
@@ -261,6 +261,7 @@ impl SkillEngine {
             "core.ping" => {
                 json!({"ok":true,"skill":"core.ping","received_fields":input.as_object().map(|o|o.len()).unwrap_or(0)})
             }
+            "reasoning.assess" => crate::reasoning::assess(input)?
             _ => return Err("handler_not_allowlisted".into()),
         };
         if started.elapsed() > Duration::from_millis(m.timeout_ms) {

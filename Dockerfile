@@ -9,7 +9,7 @@ WORKDIR /app
 COPY Cargo.toml ./
 COPY Cargo.lock ./
 COPY src ./src
-RUN cargo build --release --locked
+RUN cargo build --release --locked --bin vesper-runtime --bin arbitrage_worker
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gosu libstdc++6 libgcc-s1 libatomic1 && rm -rf /var/lib/apt/lists/*
@@ -22,6 +22,7 @@ RUN groupadd --system vesper-signer \
     && chown -R vesper-signer:vesper-signer /data/signer /run/vesper-signer \
     && chmod 0770 /data/signer /run/vesper-signer
 COPY --from=builder /app/target/release/vesper-runtime /usr/local/bin/vesper-runtime
+COPY --from=builder /app/target/release/arbitrage_worker /usr/local/bin/arbitrage_worker
 COPY --from=signer-deps /usr/local/bin/node /usr/local/bin/node
 COPY --from=signer-deps /signer /opt/vesper-signer
 RUN chown -R vesper-signer:vesper-signer /opt/vesper-signer

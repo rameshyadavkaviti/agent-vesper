@@ -253,6 +253,66 @@ impl EventStore {
         Ok(changed)
     }
 
+    #[allow(dead_code)] // Used by the standalone arbitrage worker, not the HTTP runtime.
+    pub fn clear_asset_catalogue(&self) -> rusqlite::Result<()> {
+        let db = self.connect()?;
+        db.execute("DELETE FROM stellar_assets", [])?;
+        Ok(())
+    }
+
+    pub fn clear_scan_cursor(&self, stream: &str) -> rusqlite::Result<()> {
+        let db = self.connect()?;
+        db.execute("DELETE FROM stellar_scan_state WHERE stream=?1", [stream])?;
+        Ok(())
+    }
+
+    pub fn tradable_assets(&self) -> rusqlite::Result<Vec<StellarAsset>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare(
+            "SELECT asset_type,asset_code,asset_issuer,paging_token,num_claimable_balances,num_contracts,num_liquidity_pools,accounts_json,balances_json,flags_json FROM stellar_assets WHERE asset_type IN ('credit_alphanum4','credit_alphanum12') AND asset_code <> 'USDC' ORDER BY asset_code,asset_issuer"
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let accounts: String = row.get(7)?;
+            let balances: String = row.get(8)?;
+            let flags: String = row.get(9)?;
+            let parse_json = |value: String| -> rusqlite::Result<serde_json::Value> {
+                serde_json::from_str(&value).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })
+            };
+            Ok(StellarAsset {
+                asset_type: row.get(0)?,
+                asset_code: row.get(1)?,
+                asset_issuer: row.get(2)?,
+                paging_token: row.get(3)?,
+                num_claimable_balances: row.get(4)?,
+                num_contracts: row.get(5)?,
+                num_liquidity_pools: row.get(6)?,
+                claimable_balances_amount: None,
+                contracts_amount: None,
+                liquidity_pools_amount: None,
+                accounts: parse_json(accounts)?,
+                balances: parse_json(balances)?,
+                flags: parse_json(flags)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn scan_cursor(&self, stream: &str) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row(
+            "SELECT cursor FROM stellar_scan_state WHERE stream=?1",
+            [stream],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+    }
+
     pub fn recent_evidence(&self, limit: u32) -> rusqlite::Result<Vec<serde_json::Value>> {
         let db = self.connect()?;
         let mut stmt = db.prepare("SELECT id,kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence FROM evidence ORDER BY id DESC LIMIT ?1")?;
@@ -449,10 +509,12 @@ impl EventStore {
             "INSERT INTO evidence(kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence) VALUES(?1,?2,?3,?4,?5,'1.0',?6,NULL) ON CONFLICT(source,source_key) DO UPDATE SET kind=excluded.kind,event_time_ms=excluded.event_time_ms,ingested_at_ms=excluded.ingested_at_ms,payload_json=excluded.payload_json",
             params![kind,source,source_key,event_time_ms,ingested_at_ms,encoded],
         )?;
-        db.execute(
-            "DELETE FROM evidence WHERE kind=?1 AND id NOT IN (SELECT id FROM evidence WHERE kind=?1 ORDER BY id DESC LIMIT 5000)",
-            [kind],
-        )?;
+        if kind != "arbitrage.discovery_path" {
+            db.execute(
+                "DELETE FROM evidence WHERE kind=?1 AND id NOT IN (SELECT id FROM evidence WHERE kind=?1 ORDER BY id DESC LIMIT 5000)",
+                [kind],
+            )?;
+        }
         Ok(())
     }
 
@@ -505,6 +567,46 @@ impl EventStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn asset_catalogue_persists_all_assets_and_pair_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("assets.db"));
+        store.initialize().unwrap();
+        let asset = StellarAsset {
+            asset_type: "credit_alphanum4".into(),
+            asset_code: "TEST".into(),
+            asset_issuer: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF".into(),
+            paging_token: "12345".into(),
+            num_claimable_balances: 0,
+            num_contracts: 0,
+            num_liquidity_pools: 2,
+            claimable_balances_amount: None,
+            contracts_amount: None,
+            liquidity_pools_amount: None,
+            accounts: serde_json::json!({"authorized": 42}),
+            balances: serde_json::json!({"authorized": "1000"}),
+            flags: serde_json::json!({"auth_required": false}),
+        };
+        assert_eq!(
+            store
+                .persist_asset_page(&[asset], Some("12345"), true, 10)
+                .unwrap(),
+            1
+        );
+        assert_eq!(store.asset_scan_cursor().unwrap().as_deref(), Some("12345"));
+        let assets = store.tradable_assets().unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].asset_code, "TEST");
+        assert_eq!(assets[0].accounts["authorized"], 42);
+        store.set_scan_cursor("arbitrage_pairs", "17", 11).unwrap();
+        assert_eq!(
+            store.scan_cursor("arbitrage_pairs").unwrap().as_deref(),
+            Some("17")
+        );
+        store.clear_scan_cursor("arbitrage_pairs").unwrap();
+        assert_eq!(store.scan_cursor("arbitrage_pairs").unwrap(), None);
+    }
+
     #[test]
     fn candle_upsert_is_idempotent_and_watermark_is_monotonic() {
         let dir = tempfile::tempdir().unwrap();

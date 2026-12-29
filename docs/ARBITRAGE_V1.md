@@ -75,3 +75,21 @@ The authenticated endpoint reads one bounded Horizon asset-catalogue page, ranks
 Bounds: asset_limit 3–100, max_paths 1–50, input_usdc greater than zero and at most 100. Only one catalogue page is scanned per invocation; this is not global asset coverage. Paths with incomplete depth, missing books, ledger mismatch, or quote failures are omitted and logged. Results remain paper-only and use the existing explicit cost assumptions. No signing or transaction submission is possible.
 
 This is a bounded first automatic-discovery implementation, not an exhaustive market-wide scanner. Full-catalogue pagination, durable discovery cursors, quote caching, historical opportunity replay, and measured fee modelling remain future gates.
+
+
+## Persistent read-only discovery worker
+
+A standalone Rust worker binary is available as `arbitrage_worker`. It traverses the Horizon `/assets` catalogue using the persisted Stellar asset cursor, stores each page in its own SQLite database, evaluates a bounded number of directed triangular paths from each page, and records successful paper evaluations. The worker resumes from the saved asset cursor after restart and starts a fresh catalogue pass after reaching the end.
+
+Run locally or on a Linux VPS with Docker Compose:
+
+```sh
+docker compose -f compose.arbitrage-worker.yml up -d --build
+docker compose -f compose.arbitrage-worker.yml logs -f
+```
+
+The service is read-only and has no signer, wallet, or transaction-submission dependency. Its SQLite volume must be retained for durable cursor/evidence state. Defaults: page size 100, up to 50 paths per page, two concurrent quote tasks, 1 second between asset pages, and 15 minutes between complete catalogue passes. These can be overridden with the environment variables in `compose.arbitrage-worker.yml`.
+
+**Coverage boundary:** the worker traverses all Horizon asset-catalogue pages, but it does not yet evaluate every possible ordered pair across the entire catalogue. It evaluates at most the configured first path batch from each individual page. Assets on different pages are not yet paired, and a page with many assets has more possible pairs than the current 50-path cap. Therefore this is a persistent full-catalogue ingestion worker with bounded per-page quote discovery—not yet an exhaustive all-market triangular arbitrage scan. The next gate is a durable global pair cursor / pair-batch scheduler over the complete stored asset universe.
+
+Horizon availability, request limits, and ledger consistency can delay or reject quote batches. A completed catalogue pass is not proof that every market was quoted or that any candidate is executable. Cost assumptions remain estimates; no live orders are placed.

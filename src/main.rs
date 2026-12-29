@@ -1,4 +1,5 @@
 mod arbitrage;
+mod live_quotes;
 mod market;
 mod reasoning;
 mod risk;
@@ -15,6 +16,7 @@ use axum::{
     routing::{get, post},
 };
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
+use live_quotes::{AssetInput, LiveQuoteCollector};
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,6 +33,7 @@ struct AppState {
     service: String,
     store: EventStore,
     market: MarketClient,
+    live_quotes: LiveQuoteCollector,
     kill_switch_active: bool,
     signer: SignerClient,
     skills: SkillEngine,
@@ -281,6 +284,42 @@ async fn create_event(
     })?;
     Ok((StatusCode::CREATED, Json(json!({"event":event}))))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveQuoteRequest {
+    asset_a: AssetInput,
+    asset_b: AssetInput,
+    input_usdc: f64,
+}
+
+async fn arbitrage_live_quote(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+    Json(request): Json<LiveQuoteRequest>,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let quote = s.live_quotes.triangular_cycle(
+        &request.asset_a,
+        &request.asset_b,
+        request.input_usdc,
+    ).await.map_err(|error| {
+        tracing::warn!(%error, "live Stellar arbitrage quote collection failed");
+        if error.contains("invalid_") || error.contains("exceeds_") || error.contains("must_be_distinct") {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+            StatusCode::BAD_GATEWAY
+        }
+    })?;
+    if !quote.ledger_consistency {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(Json(json!({
+        "quote":quote,
+        "execution":"disabled",
+        "warning":"Depth-complete read-only quotes only. This endpoint does not submit transactions."
+    })))
+}
+
 async fn arbitrage_evaluate(
     State(s): State<Arc<AppState>>,
     h: HeaderMap,
@@ -1360,6 +1399,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|_| env::var("VESPER_HORIZON_URL"))
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
+    let live_quotes = LiveQuoteCollector::new(horizon_url)?;
     let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
     let token = env::var("VESPER_API_TOKEN")
         .ok()
@@ -1374,6 +1414,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         service: env::var("VESPER_SERVICE_NAME").unwrap_or_else(|_| "VESPER".into()),
         store,
         market,
+        live_quotes,
         kill_switch_active,
         signer,
         skills,
@@ -1387,6 +1428,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))
         .route("/v1/arbitrage/evaluate", post(arbitrage_evaluate))
+        .route("/v1/arbitrage/live-quote", post(arbitrage_live_quote))
         .route("/v1/market/xlm-usdc/candles", get(market_candles))
         .route("/v1/stellar/assets/scan", get(scan_stellar_assets))
         .route("/v1/stellar/operations/scan", get(scan_stellar_operations))

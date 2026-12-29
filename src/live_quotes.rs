@@ -4,7 +4,7 @@ use std::time::Duration;
 const USDC_ISSUER: &str = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 const MAX_BOOK_LEVELS: u32 = 50;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetInput {
     /// Omit code and issuer for native XLM. Credit assets require both.

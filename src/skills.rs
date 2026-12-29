@@ -261,7 +261,7 @@ impl SkillEngine {
             "core.ping" => {
                 json!({"ok":true,"skill":"core.ping","received_fields":input.as_object().map(|o|o.len()).unwrap_or(0)})
             }
-            "reasoning.assess" => crate::reasoning::assess(input)?
+            "reasoning.assess" => crate::reasoning::assess(input)?,
             _ => return Err("handler_not_allowlisted".into()),
         };
         if started.elapsed() > Duration::from_millis(m.timeout_ms) {

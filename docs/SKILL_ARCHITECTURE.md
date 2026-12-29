@@ -11,7 +11,7 @@ Skills extend VESPER through explicit, versioned capabilities. They are not arbi
 - The runtime validates manifest, enabled state, input size, permission set, idempotency key, handler allowlist, and resource limits before dispatch.
 - Skill handlers execute inside the Rust runtime process with no direct access to environment secrets, signer process, signing socket, or wallet material.
 - No Skill can sign or submit a Stellar transaction. Transaction authority remains in the separate signer and existing transaction/risk gates.
-- Initial permitted capability is `core.read`; initial handler is `core.ping`. Broader permissions require a separately reviewed handler and policy change.
+- Permitted capability remains `core.read`. Compiled handlers include `core.ping` and `reasoning.assess`; the latter validates caller-supplied structured reasoning records and has no external data, filesystem, signer, or transaction access.
 
 ## Manifest contract
 A manifest is JSON with:
@@ -50,12 +50,16 @@ All endpoints require the existing bearer-token authorization:
 - `POST /v1/skills/execute` — execute one enabled version with an idempotency key and JSON input.
 
 ## Current limitations and expansion gates
-- Only `core.ping` is implemented. It is a safe runtime probe, not a market or trading skill.
+- `core.ping` is a safe runtime probe. `reasoning.assess` is an analysis-only structured-record assessor; it does not generate hypotheses, retrieve evidence, validate a source on the network, perform domain arithmetic, or establish that a caller's verification was truly independent. It is not a market signal or trading skill.
 - JSON Schema support is intentionally narrow; the current contract is object-only rather than a general schema interpreter.
 - Timeout enforcement is cooperative and cannot preempt a blocking Rust handler. Future handlers must be async/cancellable or isolated in a separately supervised process before using long-running or untrusted workloads.
 - A process-wide cap of four concurrent executions and 64 KiB input/output caps are implemented. This is not a hard memory quota; do not add memory-intensive handlers until process isolation and OS-level limits exist.
 - Skills do not receive wallet secrets, signer access, or transaction submission authority.
 - Mainnet data access must be read-only unless a separately reviewed capability is introduced. Testnet is not a prerequisite for this architecture.
+
+## Reasoning Skill v1.0.0
+
+The compiled `reasoning.assess` handler accepts a bounded, structured decision record and deterministically checks its dependency graph, evidence references, alternative hypotheses, reported contradictions, stated confidence/calibration status, independent-verification metadata, failure modes, and invalidation conditions. High and critical risk records fail closed when core requirements are missing or evidence is stale, unknown, or marked unverified. A passing result means only `accepted_for_review`; it grants no risk-policy or transaction authority. See [REASONING_SKILL.md](REASONING_SKILL.md) for the contract, research limits, and evaluation plan.
 
 ## Required tests
 Manifest validation, immutable version uniqueness, disabled-by-default behavior, enable/disable, exact version selection, permission/handler denial, input/output bounds, timeout behavior, concurrency saturation, persistent idempotency, conflicting idempotency reuse, authorization, and API error mapping.

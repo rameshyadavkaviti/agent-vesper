@@ -1,4 +1,5 @@
 mod market;
+mod reasoning;
 mod risk;
 mod signer;
 mod skills;

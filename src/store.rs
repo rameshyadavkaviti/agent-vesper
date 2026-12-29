@@ -558,6 +558,41 @@ impl EventStore {
 mod tests {
     use super::*;
     #[test]
+    fn asset_catalogue_persists_all_assets_and_pair_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::new(dir.path().join("assets.db"));
+        store.initialize().unwrap();
+        let asset = StellarAsset {
+            asset_type: "credit_alphanum4".into(),
+            asset_code: "TEST".into(),
+            asset_issuer: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF".into(),
+            paging_token: "12345".into(),
+            num_claimable_balances: 0,
+            num_contracts: 0,
+            num_liquidity_pools: 2,
+            claimable_balances_amount: None,
+            contracts_amount: None,
+            liquidity_pools_amount: None,
+            accounts: serde_json::json!({"authorized": 42}),
+            balances: serde_json::json!({"authorized": "1000"}),
+            flags: serde_json::json!({"auth_required": false}),
+        };
+        assert_eq!(
+            store.persist_asset_page(&[asset], Some("12345"), true, 10).unwrap(),
+            1
+        );
+        assert_eq!(store.asset_scan_cursor().unwrap().as_deref(), Some("12345"));
+        let assets = store.tradable_assets().unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].asset_code, "TEST");
+        assert_eq!(assets[0].accounts["authorized"], 42);
+        store.set_scan_cursor("arbitrage_pairs", "17", 11).unwrap();
+        assert_eq!(store.scan_cursor("arbitrage_pairs").unwrap().as_deref(), Some("17"));
+        store.clear_scan_cursor("arbitrage_pairs").unwrap();
+        assert_eq!(store.scan_cursor("arbitrage_pairs").unwrap(), None);
+    }
+
+    #[test]
     fn candle_upsert_is_idempotent_and_watermark_is_monotonic() {
         let dir = tempfile::tempdir().unwrap();
         let store = EventStore::new(dir.path().join("candles.db"));

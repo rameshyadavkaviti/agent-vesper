@@ -277,7 +277,9 @@ impl EventStore {
             let parse_json = |value: String| -> rusqlite::Result<serde_json::Value> {
                 serde_json::from_str(&value).map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
-                        0, rusqlite::types::Type::Text, Box::new(error)
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
                     )
                 })
             };
@@ -306,7 +308,8 @@ impl EventStore {
             "SELECT cursor FROM stellar_scan_state WHERE stream=?1",
             [stream],
             |row| row.get::<_, String>(0),
-        ).optional()
+        )
+        .optional()
     }
 
     pub fn recent_evidence(&self, limit: u32) -> rusqlite::Result<Vec<serde_json::Value>> {
@@ -584,7 +587,9 @@ mod tests {
             flags: serde_json::json!({"auth_required": false}),
         };
         assert_eq!(
-            store.persist_asset_page(&[asset], Some("12345"), true, 10).unwrap(),
+            store
+                .persist_asset_page(&[asset], Some("12345"), true, 10)
+                .unwrap(),
             1
         );
         assert_eq!(store.asset_scan_cursor().unwrap().as_deref(), Some("12345"));
@@ -593,7 +598,10 @@ mod tests {
         assert_eq!(assets[0].asset_code, "TEST");
         assert_eq!(assets[0].accounts["authorized"], 42);
         store.set_scan_cursor("arbitrage_pairs", "17", 11).unwrap();
-        assert_eq!(store.scan_cursor("arbitrage_pairs").unwrap().as_deref(), Some("17"));
+        assert_eq!(
+            store.scan_cursor("arbitrage_pairs").unwrap().as_deref(),
+            Some("17")
+        );
         store.clear_scan_cursor("arbitrage_pairs").unwrap();
         assert_eq!(store.scan_cursor("arbitrage_pairs").unwrap(), None);
     }

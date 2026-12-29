@@ -212,14 +212,14 @@ mod tests {
     fn enforces_ten_percent_paper_allocation() {
         let mut q = quote();
         q.input_usdc = 100.01;
-        assert_eq!(evaluate_cycle(&q, 11_000), Err("cycle_exceeds_paper_allocation_limit"));
+        assert!(matches!(evaluate_cycle(&q, 11_000), Err("cycle_exceeds_paper_allocation_limit")));
     }
 
     #[test]
     fn rejects_future_quotes_and_invalid_assets() {
-        assert_eq!(evaluate_cycle(&quote(), 9_999), Err("quote_from_future"));
+        assert!(matches!(evaluate_cycle(&quote(), 9_999), Err("quote_from_future")));
         let mut q = quote();
         q.asset_c = q.asset_a.clone();
-        assert_eq!(evaluate_cycle(&q, 11_000), Err("invalid_cycle_identity"));
+        assert!(matches!(evaluate_cycle(&q, 11_000), Err("invalid_cycle_identity")));
     }
 }

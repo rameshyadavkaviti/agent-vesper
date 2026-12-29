@@ -92,14 +92,14 @@ async fn evaluate_batch(
                 let evaluation = arbitrage::evaluate_cycle(&cycle, now_ms()?)
                     .map_err(std::io::Error::other)?;
                 completed += 1;
-                (json!({"path":path,"quote":quote,"evaluation":evaluation}), cycle.quoted_at_ms)
+                (json!({"path":path.clone(),"quote":quote,"evaluation":evaluation}), cycle.quoted_at_ms)
             }
             Ok(quote) => (
-                json!({"path":path,"rejection":"incomplete_depth_or_ledger_mismatch","quote":quote}),
+                json!({"path":path.clone(),"rejection":"incomplete_depth_or_ledger_mismatch","quote":quote}),
                 now_ms()?,
             ),
             Err(error) => (
-                json!({"path":path,"rejection":"quote_collection_failed","detail":error}),
+                json!({"path":path.clone(),"rejection":"quote_collection_failed","detail":error}),
                 now_ms()?,
             ),
         };

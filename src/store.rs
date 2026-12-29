@@ -253,6 +253,56 @@ impl EventStore {
         Ok(changed)
     }
 
+    pub fn clear_scan_cursor(&self, stream: &str) -> rusqlite::Result<()> {
+        let db = self.connect()?;
+        db.execute("DELETE FROM stellar_scan_state WHERE stream=?1", [stream])?;
+        Ok(())
+    }
+
+    pub fn tradable_assets(&self) -> rusqlite::Result<Vec<StellarAsset>> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare(
+            "SELECT asset_type,asset_code,asset_issuer,paging_token,num_claimable_balances,num_contracts,num_liquidity_pools,accounts_json,balances_json,flags_json FROM stellar_assets WHERE asset_type IN ('credit_alphanum4','credit_alphanum12') AND asset_code <> 'USDC' ORDER BY asset_code,asset_issuer"
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let accounts: String = row.get(7)?;
+            let balances: String = row.get(8)?;
+            let flags: String = row.get(9)?;
+            let parse_json = |value: String| -> rusqlite::Result<serde_json::Value> {
+                serde_json::from_str(&value).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0, rusqlite::types::Type::Text, Box::new(error)
+                    )
+                })
+            };
+            Ok(StellarAsset {
+                asset_type: row.get(0)?,
+                asset_code: row.get(1)?,
+                asset_issuer: row.get(2)?,
+                paging_token: row.get(3)?,
+                num_claimable_balances: row.get(4)?,
+                num_contracts: row.get(5)?,
+                num_liquidity_pools: row.get(6)?,
+                claimable_balances_amount: None,
+                contracts_amount: None,
+                liquidity_pools_amount: None,
+                accounts: parse_json(accounts)?,
+                balances: parse_json(balances)?,
+                flags: parse_json(flags)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn scan_cursor(&self, stream: &str) -> rusqlite::Result<Option<String>> {
+        let db = self.connect()?;
+        db.query_row(
+            "SELECT cursor FROM stellar_scan_state WHERE stream=?1",
+            [stream],
+            |row| row.get::<_, String>(0),
+        ).optional()
+    }
+
     pub fn recent_evidence(&self, limit: u32) -> rusqlite::Result<Vec<serde_json::Value>> {
         let db = self.connect()?;
         let mut stmt = db.prepare("SELECT id,kind,source,source_key,event_time_ms,ingested_at_ms,schema_version,payload_json,confidence FROM evidence ORDER BY id DESC LIMIT ?1")?;

@@ -354,6 +354,27 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_handler_requires_enable_and_dispatches_through_registry() {
+        let d = tempfile::tempdir().unwrap();
+        let engine = SkillEngine::new(d.path().join("skills.db")).unwrap();
+        assert_eq!(
+            engine
+                .execute("vesper.reasoning", "1.0.0", "reasoning-k1", &json!({}))
+                .unwrap_err(),
+            "skill_disabled"
+        );
+        engine
+            .set_enabled("vesper.reasoning", "1.0.0", true)
+            .unwrap();
+        assert_eq!(
+            engine
+                .execute("vesper.reasoning", "1.0.0", "reasoning-k2", &json!({}))
+                .unwrap_err(),
+            "invalid_reasoning_record"
+        );
+    }
+
+    #[test]
     fn runtime_requires_enable_and_is_idempotent() {
         let d = tempfile::tempdir().unwrap();
         let e = SkillEngine::new(d.path().join("skills.db")).unwrap();

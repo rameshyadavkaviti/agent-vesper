@@ -10,9 +10,27 @@
 
 The current runtime has a Stellar XLM/USDC order-book reader, but it does not yet have a general multi-asset order-book/path quote collector. A valid arbitrage decision needs synchronized executable quotes for all three legs, asset issuer identity, depth-aware fills, and explicit fees. A single XLM/USDC best bid/ask snapshot cannot prove a triangular opportunity.
 
-The first implementation therefore adds a deterministic, authenticated evaluator for a supplied three-leg quote bundle. It validates cycle identity, quote freshness, chained input/output amounts, fee estimates, a conservative slippage reserve, and an estimated network fee. Each evaluation is recorded in the existing evidence store.
+The first implementation adds a read-only Horizon collector for an explicitly supplied three-asset cycle and a deterministic evaluator for the resulting three-leg quote bundle. It validates cycle identity, quote freshness, chained input/output amounts, fee estimates, a conservative slippage reserve, and an estimated network fee. Each evaluation is recorded in the existing evidence store.
 
-## API
+## Live quote collector API
+
+`POST /v1/arbitrage/live-quote`
+
+Authenticated JSON request:
+
+```json
+{
+  "asset_a": { "code": "XLM", "issuer": "..." },
+  "asset_b": { "code": "TOKEN", "issuer": "G..." },
+  "input_usdc": 25.0
+}
+```
+
+For native XLM, pass `{"code":null,"issuer":null}`. Credit assets require both the exact asset code and issuer. The collector requests three Stellar Horizon order books in sequence for USDC → A → B → USDC, consumes bid depth for exact-input selling, and rejects incomplete depth. It requires the `X-Ledger` header on all three responses and rejects the cycle unless all three snapshots report the same ledger. The output includes best and worst fill prices, consumed levels, and amounts for each leg. Inputs are capped at 100 USDC.
+
+The live endpoint immediately evaluates the collected quote in paper mode and persists the evaluation. Default cost assumptions are 0 bps DEX fee, 10 bps slippage reserve per leg, and 0.01 USDC estimated network fee. The network-fee estimate can be overridden with `VESPER_ARBITRAGE_NETWORK_FEE_USDC` (0–1 USDC). These are explicit simulation assumptions, not verified execution costs.
+
+## Evaluator API
 
 `POST /v1/arbitrage/evaluate`
 
@@ -29,9 +47,9 @@ Requires existing bearer-token authentication. Input is a three-leg quote bundle
 
 ## Important limitations
 
-- The endpoint evaluates supplied quotes; it does not fetch or independently verify them.
-- It does not discover triangular paths, calculate order-book depth, or simulate partial fills.
-- Fee and slippage values are caller-supplied estimates. The current fee calculation is a budget estimate based on initial notional, not exact per-leg asset-denominated fee conversion.
+- `POST /v1/arbitrage/evaluate` evaluates caller-supplied quotes. `POST /v1/arbitrage/live-quote` fetches three Horizon order books, but remains a read-only quote and simulation endpoint.
+- It does not automatically discover triangular paths. The caller must supply the two intermediate assets. It consumes returned bid depth for exact-input sells and rejects insufficient depth; it does not model transaction-level partial fills or order placement.
+- The live endpoint currently assumes zero DEX fee and applies a 10 bps per-leg slippage reserve plus a configurable network-fee estimate. The standalone evaluator accepts caller-supplied fee and slippage estimates. These costs are not a substitute for execution simulation.
 - A `paper_candidate` is only a candidate for further simulation, not evidence that the route is executable or profitable.
 - Quote staleness is a hard rejection. Production use requires synchronized, source-linked quotes for all legs.
 - No transaction is built, signed, submitted, or broadcast. No wallet credentials are accessed.

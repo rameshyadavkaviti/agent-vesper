@@ -1,0 +1,32 @@
+services:
+  vesper-arbitrage-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vesper-runtime:arbitrage-worker
+    command: ["arbitrage_worker"]
+    restart: unless-stopped
+    init: true
+    environment:
+      STELLAR_HORIZON_URL: ${STELLAR_HORIZON_URL:-https://horizon.stellar.org}
+      VESPER_ARBITRAGE_WORKER_DATA_DIR: /data/arbitrage-worker
+      VESPER_ARBITRAGE_PAGE_SIZE: ${VESPER_ARBITRAGE_PAGE_SIZE:-100}
+      VESPER_ARBITRAGE_PATH_BATCH: ${VESPER_ARBITRAGE_PATH_BATCH:-50}
+      VESPER_ARBITRAGE_INPUT_USDC: ${VESPER_ARBITRAGE_INPUT_USDC:-25}
+      VESPER_ARBITRAGE_PAGE_PAUSE_MS: ${VESPER_ARBITRAGE_PAGE_PAUSE_MS:-1000}
+      VESPER_ARBITRAGE_RESCAN_PAUSE_SECS: ${VESPER_ARBITRAGE_RESCAN_PAUSE_SECS:-900}
+      VESPER_ARBITRAGE_NETWORK_FEE_USDC: ${VESPER_ARBITRAGE_NETWORK_FEE_USDC:-0.01}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - vesper-arbitrage-data:/data/arbitrage-worker
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+
+volumes:
+  vesper-arbitrage-data:

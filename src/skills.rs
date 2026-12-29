@@ -91,7 +91,9 @@ impl SkillEngine {
             id: "vesper.reasoning".into(),
             version: "1.0.0".into(),
             name: "VESPER Reasoning Assessor".into(),
-            description: "Validates structured reasoning records and applies fail-closed review routing.".into(),
+            description:
+                "Validates structured reasoning records and applies fail-closed review routing."
+                    .into(),
             handler: "reasoning.assess".into(),
             permissions: vec!["core.read".into()],
             input_schema: json!({"type":"object"}),

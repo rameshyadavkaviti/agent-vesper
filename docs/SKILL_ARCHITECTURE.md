@@ -48,6 +48,15 @@ All endpoints require the existing bearer-token authorization:
 - `POST /v1/skills` — register a manifest; newly registered versions are disabled.
 - `POST /v1/skills/enable` — enable or disable one exact version.
 - `POST /v1/skills/execute` — execute one enabled version with an idempotency key and JSON input.
+- `GET /v1/skills/discovery` — report durable GitHub discovery state and the latest active Skill specifications.
+- `POST /v1/skills/discovery` — trigger an authenticated immediate sync. The runtime also polls every five minutes.
+- `GET /panel` — small live monitoring page for discovery state and manual synchronization.
+
+## GitHub discovery boundary
+
+Configure `VESPER_SKILL_REPOSITORY` and `VESPER_SKILL_BRANCH` (defaults: `rameshyadavkaviti/agent-vesper`, `main`). The service reads `skills/**/SKILL.md` from the GitHub tree, uses Git blob SHAs as content hashes, retrieves source text at the observed commit, and stores versions/checkpoint in SQLite. Retries are safe: versions are unique by path and blob SHA, and the checkpoint advances only after the scan completes. Removed and renamed paths are marked inactive; historical content remains.
+
+The parser extracts headings and bounded bullet content as untrusted knowledge. It flags a small set of explicit prompt-injection/secret/execution markers and reports all discovered Skills as pending review or quarantined. This is a conservative filter, not a proof of safety or a complete semantic understanding. GitHub content never creates a handler, permission, Agent assignment, or executable capability. Only compiled allowlisted handlers can run. Agent orchestration and real-Agent decision traces are not present in the current repository, so the panel reports that boundary instead of fabricating integration.
 
 ## Current limitations and expansion gates
 - `core.ping` is a safe runtime probe. `reasoning.assess` is an analysis-only structured-record assessor; it does not generate hypotheses, retrieve evidence, validate a source on the network, perform domain arithmetic, or establish that a caller's verification was truly independent. It is not a market signal or trading skill.

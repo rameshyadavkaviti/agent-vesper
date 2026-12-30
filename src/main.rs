@@ -1,4 +1,5 @@
 mod market;
+mod github_skills;
 mod reasoning;
 mod risk;
 mod signer;
@@ -8,12 +9,13 @@ mod strategy;
 mod tx_policy;
 
 use axum::{
-    Json, Router,
+    Html, Json, Router,
     extract::{DefaultBodyLimit, Query, State},
     http::{HeaderMap, StatusCode, header},
     routing::{get, post},
 };
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
+use github_skills::Discovery;
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,6 +35,7 @@ struct AppState {
     kill_switch_active: bool,
     signer: SignerClient,
     skills: SkillEngine,
+    discovery: Discovery,
     started: Instant,
 }
 
@@ -71,6 +74,8 @@ struct Health {
 fn parse_kill_switch(value: Option<&str>) -> bool {
     !matches!(value, Some(v) if v.eq_ignore_ascii_case("false"))
 }
+
+async fn panel() -> Html<&'static str> { Html(r##"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VESPER Monitor</title><style>body{font:16px system-ui;max-width:1000px;margin:2rem auto;padding:0 1rem;background:#101820;color:#e8f0f2}input,button{padding:.65rem;margin:.25rem;background:#22333b;color:#fff;border:1px solid #58727c;border-radius:6px}button{cursor:pointer}pre{white-space:pre-wrap;background:#17252b;padding:1rem;border-radius:8px}small{color:#b6c8ce}</style><h1>VESPER Skill Discovery</h1><p>Live backend state. GitHub Skill text remains untrusted and cannot become executable by ingestion.</p><label>Bearer token (kept in this tab only) <input id="token" type="password" autocomplete="off"></label><button onclick="loadState()">Refresh</button><button onclick="syncNow()">Sync GitHub now</button><p id="msg"></p><h2>Discovery and registry</h2><pre id="out">Connect using the runtime bearer token.</pre><h2>Agent integration</h2><p>Current runtime has no independent Agent orchestration service. Discovered content reports zero executable capabilities.</p><script>const auth=()=>({Authorization:'Bearer '+document.querySelector('#token').value});async function loadState(){let r=await fetch('/v1/skills/discovery',{headers:auth()});document.querySelector('#out').textContent=r.ok?JSON.stringify(await r.json(),null,2):'Backend returned '+r.status}async function syncNow(){document.querySelector('#msg').textContent='Synchronizing…';let r=await fetch('/v1/skills/discovery',{method:'POST',headers:auth()});document.querySelector('#msg').textContent='Sync returned '+r.status;await loadState()}</script>"##) }
 
 fn authorize(headers: &HeaderMap, expected: Option<&str>) -> Result<(), StatusCode> {
     let Some(expected) = expected else {
@@ -139,6 +144,17 @@ async fn skills_list(
         .list()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     Ok(Json(json!({"skills":items})))
+}
+async fn discovery_status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let status=s.discovery.status().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    let skills=s.discovery.list(100).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({"status":status,"skills":skills,"execution":"discovered GitHub content is never executable"})))
+}
+async fn discovery_sync(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let added=s.discovery.sync().await.map_err(|e|{tracing::warn!(error=%e,"GitHub Skill sync failed");StatusCode::BAD_GATEWAY})?;
+    Ok(Json(json!({"synchronized":true,"new_versions":added,"status":s.discovery.status().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?})))
 }
 async fn skills_register(
     State(s): State<Arc<AppState>>,
@@ -1307,7 +1323,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_path = std::path::PathBuf::from(data_dir).join("vesper.sqlite3");
     let store = EventStore::new(database_path.clone());
     store.initialize()?;
-    let skills = SkillEngine::new(database_path)?;
+    let skills = SkillEngine::new(database_path.clone())?;
+    let discovery = Discovery::new(
+        database_path,
+        env::var("VESPER_SKILL_REPOSITORY").unwrap_or_else(|_| "rameshyadavkaviti/agent-vesper".into()),
+        env::var("VESPER_SKILL_BRANCH").unwrap_or_else(|_| "main".into()),
+    )?;
+    let poller=discovery.clone();
+    tokio::spawn(async move { let mut ticks=tokio::time::interval(std::time::Duration::from_secs(300)); loop { ticks.tick().await; if let Err(error)=poller.sync().await { tracing::warn!(%error,"GitHub Skill discovery retry scheduled"); } } });
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
     if !network.eq_ignore_ascii_case("mainnet") {
         return Err(format!(
@@ -1336,10 +1359,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         kill_switch_active,
         signer,
         skills,
+        discovery,
         started: Instant::now(),
     });
     let app = Router::new()
         .route("/", get(root))
+        .route("/panel", get(panel))
         .route("/health", get(health))
         .route("/v1/identity", get(identity))
         .route("/v1/status", get(status))
@@ -1364,6 +1389,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(validate_transaction_intent),
         )
         .route("/v1/skills", get(skills_list).post(skills_register))
+        .route("/v1/skills/discovery", get(discovery_status).post(discovery_sync))
         .route("/v1/skills/enable", post(skills_enable))
         .route("/v1/skills/execute", post(skills_execute))
         .route("/v1/signer/status", get(signer_status))

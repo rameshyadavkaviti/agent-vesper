@@ -85,3 +85,6 @@ cargo run
 
 ## Safety and status
 Historical XLM/USDC candle retrieval and the read-only order-book adapter are implemented in source but await fresh CI and production verification. Network-wide Stellar ingestion, evidence synthesis, risk analysis, and adaptive evaluation remain planned. Wallet signing, trading, transfers, and irreversible actions remain locked behind separate transaction-specific authorization. Rust is selected for type safety and predictable resource control; it does not replace evidence, testing, or sound decision-making.
+# GitHub Skill discovery
+
+The runtime polls the configured GitHub repository every five minutes and exposes authenticated status/manual sync at `/v1/skills/discovery`. `/panel` is a live read/control page for this discovery state. Discovery is durable and idempotent in SQLite; untrusted Skill text is stored and classified but never executed or auto-enabled. Configure `VESPER_SKILL_REPOSITORY` and `VESPER_SKILL_BRANCH` to change the source.

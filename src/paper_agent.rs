@@ -5,7 +5,6 @@ use serde::Serialize;
 use serde_json::json;
 use std::{path::PathBuf, time::Duration};
 
-const INITIAL_CASH: f64 = 10_000.0;
 const FEE_BPS: f64 = 10.0;
 const SLIPPAGE_BPS: f64 = 5.0;
 const ALLOCATION: f64 = 0.10;

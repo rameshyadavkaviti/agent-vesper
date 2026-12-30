@@ -44,7 +44,7 @@ impl PaperAgent {
         if !price.is_finite() || price<=0.0 {return Err("invalid_market_price".into())}
         let mut db=self.db().map_err(|e|e.to_string())?;
         let tx=db.transaction().map_err(|e|e.to_string())?;
-        let (initial,cash,xlm,realized,fees,peak,dd):(f64,f64,f64,f64,f64,f64,f64)=tx.query_row("SELECT initial_cash,cash,xlm,realized,fees,peak_equity,max_drawdown FROM paper_account WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).map_err(|e|e.to_string())?;
+        let (_initial,cash,xlm,realized,fees,peak,dd):(f64,f64,f64,f64,f64,f64,f64)=tx.query_row("SELECT initial_cash,cash,xlm,realized,fees,peak_equity,max_drawdown FROM paper_account WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).map_err(|e|e.to_string())?;
         let mut action="HOLD"; let mut reason=String::from("Insufficient complete 1h candle history for 5/20 SMA.");
         let mut fast=None; let mut slow=None; let mut confidence=0.0;
         let mut new_cash=cash; let mut new_xlm=xlm; let mut new_realized=realized; let mut new_fees=fees;
@@ -73,8 +73,8 @@ impl PaperAgent {
             } else if f<=s && xlm>1e-12 {
                 let fill=price*(1.0-SLIPPAGE_BPS/10000.0);
                 let proceeds=xlm*fill; let fee=proceeds*FEE_BPS/10000.0;
-                let avg_cost: f64 = tx.query_row("SELECT price FROM paper_trades WHERE side='BUY' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).map_err(|e|e.to_string())?;
-                let pnl=proceeds-fee-xlm*avg_cost;
+                let (avg_cost,entry_fee):(f64,f64) = tx.query_row("SELECT price,fee FROM paper_trades WHERE side='BUY' ORDER BY id DESC LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
+                let pnl=proceeds-fee-xlm*avg_cost-entry_fee;
                 new_cash+=proceeds-fee; new_xlm=0.0; new_realized+=pnl; new_fees+=fee;
                 action="SELL"; confidence=0.55; reason=format!("5h SMA {:.6} at/below 20h SMA {:.6}; close paper position.",f,s);
                 tx.execute("INSERT INTO paper_trades(side,quantity,price,fee,pnl,reason,created_at_ms) VALUES('SELL',?1,?2,?3,?4,?5,?6)",params![xlm,fill,fee,pnl,reason,now]).map_err(|e|e.to_string())?;
@@ -92,7 +92,7 @@ impl PaperAgent {
     pub fn snapshot(&self)->Result<PaperSnapshot,String>{
         let db=self.db().map_err(|e|e.to_string())?;
         let (initial,cash,xlm,realized,fees,peak,dd,price,last):(f64,f64,f64,f64,f64,f64,f64,f64,Option<i64>)=db.query_row("SELECT initial_cash,cash,xlm,realized,fees,peak_equity,max_drawdown,last_price,last_cycle_ms FROM paper_account WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?))).map_err(|e|e.to_string())?;
-        let (trades,wins,losses):(i64,i64,i64)=db.query_row("SELECT COUNT(*),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN pnl<=0 AND pnl IS NOT NULL THEN 1 ELSE 0 END),0) FROM paper_trades",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;
+        let (trades,wins,losses):(i64,i64,i64)=db.query_row("SELECT COUNT(*),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN pnl<=0 AND pnl IS NOT NULL THEN 1 ELSE 0 END),0) FROM paper_trades WHERE side='SELL'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;
         let last_decision:Option<String>=db.query_row("SELECT action || ': ' || reason FROM paper_decisions ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).ok();
         let equity=cash+xlm*price;
         Ok(PaperSnapshot{mode:"paper_trading",network_data:"stellar_mainnet_live",pair:"XLM/USDC",initial_cash_usdc:initial,cash_usdc:cash,xlm_quantity:xlm,mark_price_usdc:price,equity_usdc:equity,realized_pnl_usdc:realized,unrealized_pnl_usdc:equity-initial-realized, total_fees_usdc:fees,return_pct:if initial>0.0{(equity/initial-1.0)*100.0}else{0.0},peak_equity_usdc:peak,max_drawdown_pct:dd,trades,wins,losses,last_decision,last_cycle_ms:last,status:if last.is_some(){"running"}else{"awaiting_first_cycle"}})

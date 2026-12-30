@@ -1361,7 +1361,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         env::var("VESPER_SKILL_BRANCH").unwrap_or_else(|_| "main".into()),
     )?;
     let poller=discovery.clone();
-    tokio::spawn(async move { let mut ticks=tokio::time::interval(std::time::Duration::from_secs(300)); loop { ticks.tick().await; if let Err(error)=poller.sync().await { tracing::warn!(%error,"GitHub Skill discovery retry scheduled"); } } });
+    tokio::spawn(async move { let mut ticks=tokio::time::interval(std::time::Duration::from_secs(3600)); loop { ticks.tick().await; if let Err(error)=poller.sync().await { tracing::warn!(%error,"GitHub Skill discovery retry scheduled"); } } });
     let network = env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".into());
     if !network.eq_ignore_ascii_case("mainnet") {
         return Err(format!(
@@ -1376,7 +1376,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let paper_loop=paper.clone();
     let market_loop=market.clone();
     tokio::spawn(async move {
-        let mut ticks=tokio::time::interval(std::time::Duration::from_secs(300));
+        let mut ticks=tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
             ticks.tick().await;
             match paper_loop.run_cycle(&market_loop).await {

@@ -1,4 +1,5 @@
 mod market;
+mod paper_agent;
 mod github_skills;
 mod reasoning;
 mod risk;
@@ -16,6 +17,7 @@ use axum::{
 };
 use axum::response::Html;
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
+use paper_agent::PaperAgent;
 use github_skills::Discovery;
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
@@ -37,6 +39,7 @@ struct AppState {
     signer: SignerClient,
     skills: SkillEngine,
     discovery: Discovery,
+    paper: PaperAgent,
     started: Instant,
 }
 
@@ -76,7 +79,20 @@ fn parse_kill_switch(value: Option<&str>) -> bool {
     !matches!(value, Some(v) if v.eq_ignore_ascii_case("false"))
 }
 
-async fn panel() -> Html<&'static str> { Html(r##"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VESPER Monitor</title><style>body{font:16px system-ui;max-width:1000px;margin:2rem auto;padding:0 1rem;background:#101820;color:#e8f0f2}input,button{padding:.65rem;margin:.25rem;background:#22333b;color:#fff;border:1px solid #58727c;border-radius:6px}button{cursor:pointer}pre{white-space:pre-wrap;background:#17252b;padding:1rem;border-radius:8px}small{color:#b6c8ce}</style><h1>VESPER Skill Discovery</h1><p>Live backend state. GitHub Skill text remains untrusted and cannot become executable by ingestion.</p><label>Bearer token (kept in this tab only) <input id="token" type="password" autocomplete="off"></label><button onclick="loadState()">Refresh</button><button onclick="syncNow()">Sync GitHub now</button><p id="msg"></p><h2>Discovery and registry</h2><pre id="out">Connect using the runtime bearer token.</pre><h2>Agent integration</h2><p>Current runtime has no independent Agent orchestration service. Discovered content reports zero executable capabilities.</p><script>const auth=()=>({Authorization:'Bearer '+document.querySelector('#token').value});async function loadState(){let r=await fetch('/v1/skills/discovery',{headers:auth()});document.querySelector('#out').textContent=r.ok?JSON.stringify(await r.json(),null,2):'Backend returned '+r.status}async function syncNow(){document.querySelector('#msg').textContent='Synchronizing…';let r=await fetch('/v1/skills/discovery',{method:'POST',headers:auth()});document.querySelector('#msg').textContent='Sync returned '+r.status;await loadState()}</script>"##) }
+async fn panel() -> Html<&'static str> { Html(r##"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VESPER Agent Monitor</title><style>
+:root{color-scheme:dark}body{font:15px system-ui;max-width:1180px;margin:28px auto;padding:0 18px;background:#0b1118;color:#e6edf3}h1{margin-bottom:4px}.muted{color:#91a4b7}.bar,.card{background:#121d29;border:1px solid #26384a;border-radius:12px;padding:16px;margin:12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.value{font-size:25px;font-weight:650;margin-top:6px}input,button{padding:10px;border-radius:8px;border:1px solid #38516a;background:#172636;color:#fff}button{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0d1620;padding:12px;border-radius:8px}.pill{display:inline-block;padding:3px 9px;border-radius:30px;background:#173d35;color:#7ce0bb}.decision{border-top:1px solid #26384a;padding:12px 0}.buy{color:#7ce0bb}.sell{color:#ffb4a8}.hold{color:#f2d18a}</style></head><body>
+<h1>VESPER Agent Monitor</h1><p class="muted">Live Stellar Mainnet market data · simulated portfolio · no on-chain transactions</p>
+<div class="bar"><span class="pill">PAPER MODE</span> <label>API token <input id="token" type="password" autocomplete="off"></label> <button onclick="refresh()">Refresh</button><span id="state" class="muted"></span></div>
+<div class="grid" id="metrics"></div>
+<div class="card"><h2>Latest agent decision</h2><div id="latest" class="muted">Connect with API token to load decisions.</div></div>
+<div class="card"><h2>Decision history</h2><div id="history"></div></div>
+<div class="card"><h2>Execution model</h2><p class="muted">5/20 SMA on 1-hour Stellar trade aggregations. Virtual starting cash: $10,000 USDC. Target allocation: 10% of equity. Estimated fee: 10 bps; slippage: 5 bps. Spread guard: 100 bps. Drawdown abstention threshold: 5%. The simulator never signs or submits Stellar transactions.</p></div>
+<script>
+const auth=()=>({Authorization:'Bearer '+document.querySelector('#token').value});const fmt=(x)=>Number(x||0).toLocaleString(undefined,{maximumFractionDigits:4});const usd=(x)=>'$'+fmt(x);
+async function get(path){const r=await fetch(path,{headers:auth()});if(!r.ok)throw Error('API '+r.status);return r.json()}
+async function refresh(){try{const [s,d]=await Promise.all([get('/v1/paper/status'),get('/v1/paper/decisions?limit=30')]);document.querySelector('#state').textContent='Updated '+new Date().toLocaleTimeString();const m=[['Virtual equity',usd(s.equity_usdc)],['Cash',usd(s.cash_usdc)],['XLM position',fmt(s.xlm_quantity)+' XLM'],['Mark price',usd(s.mark_price_usdc)],['Realized P/L',usd(s.realized_pnl_usdc)],['Unrealized P/L',usd(s.unrealized_pnl_usdc)],['Return',fmt(s.return_pct)+'%'],['Max drawdown',fmt(s.max_drawdown_pct)+'%'],['Paper trades',fmt(s.trades)],['Fees',usd(s.total_fees_usdc)]];document.querySelector('#metrics').innerHTML=m.map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="value">'+x[1]+'</div></div>').join('');const last=d.decisions[0];document.querySelector('#latest').innerHTML=last?'<h3 class="'+last.action.toLowerCase()+'">'+last.action+'</h3><p>'+last.reason+'</p><p class="muted">Confidence '+fmt(last.confidence*100)+'% · Price '+usd(last.price)+' · '+new Date(last.created_at_ms).toLocaleString()+'</p><pre>'+JSON.stringify(last.evidence,null,2)+'</pre>':'No decisions recorded yet.';document.querySelector('#history').innerHTML=d.decisions.map(x=>'<div class="decision"><b class="'+x.action.toLowerCase()+'">'+x.action+'</b> · '+new Date(x.created_at_ms).toLocaleString()+' · '+usd(x.price)+'<p>'+x.reason+'</p></div>').join('')||'No history';}catch(e){document.querySelector('#state').textContent=e.message;}}
+setInterval(refresh,30000);
+</script></body></html>"##) }
 
 fn authorize(headers: &HeaderMap, expected: Option<&str>) -> Result<(), StatusCode> {
     let Some(expected) = expected else {
@@ -213,6 +229,19 @@ async fn skills_execute(
     ))
 }
 
+async fn paper_status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Value>,StatusCode> {
+    authorize(&h,s.token.as_deref())?;
+    let p=s.paper.clone();
+    let snap=tokio::task::spawn_blocking(move||p.snapshot()).await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(serde_json::to_value(snap).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
+}
+async fn paper_decisions(State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<EvidenceQuery>) -> Result<Json<Value>,StatusCode> {
+    authorize(&h,s.token.as_deref())?;
+    if !(1..=200).contains(&q.limit){return Err(StatusCode::BAD_REQUEST)}
+    let p=s.paper.clone();
+    let rows=tokio::task::spawn_blocking(move||p.decisions(q.limit)).await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({"decisions":rows,"mode":"paper_only"})))
+}
 async fn root() -> Json<Value> {
     Json(json!({"service":"VESPER","runtime":"online","health":"/health"}))
 }
@@ -1325,6 +1354,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = EventStore::new(database_path.clone());
     store.initialize()?;
     let skills = SkillEngine::new(database_path.clone())?;
+    let paper = PaperAgent::new(database_path.clone())?;
     let discovery = Discovery::new(
         database_path,
         env::var("VESPER_SKILL_REPOSITORY").unwrap_or_else(|_| "rameshyadavkaviti/agent-vesper".into()),
@@ -1343,6 +1373,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|_| env::var("VESPER_HORIZON_URL"))
         .unwrap_or_else(|_| "https://horizon.stellar.org".into());
     let market = MarketClient::new(horizon_url)?;
+    let paper_loop=paper.clone();
+    let market_loop=market.clone();
+    tokio::spawn(async move {
+        let mut ticks=tokio::time::interval(std::time::Duration::from_secs(300));
+        loop {
+            ticks.tick().await;
+            match paper_loop.run_cycle(&market_loop).await {
+                Ok(result)=>tracing::info!(decision=%result["action"],"Paper agent cycle completed"),
+                Err(error)=>tracing::warn!(%error,"Paper agent cycle abstained; retry scheduled")
+            }
+        }
+    });
     let kill_switch_active = parse_kill_switch(env::var("VESPER_KILL_SWITCH").ok().as_deref());
     let token = env::var("VESPER_API_TOKEN")
         .ok()
@@ -1361,6 +1403,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         signer,
         skills,
         discovery,
+        paper: paper.clone(),
         started: Instant::now(),
     });
     let app = Router::new()
@@ -1368,6 +1411,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/panel", get(panel))
         .route("/health", get(health))
         .route("/v1/identity", get(identity))
+        .route("/v1/paper/status", get(paper_status))
+        .route("/v1/paper/decisions", get(paper_decisions))
         .route("/v1/status", get(status))
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/market/xlm-usdc", get(market_xlm_usdc))

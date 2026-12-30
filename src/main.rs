@@ -9,11 +9,12 @@ mod strategy;
 mod tx_policy;
 
 use axum::{
-    Html, Json, Router,
+    Json, Router,
     extract::{DefaultBodyLimit, Query, State},
     http::{HeaderMap, StatusCode, header},
     routing::{get, post},
 };
+use axum::response::Html;
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use github_skills::Discovery;
 use risk::{RiskInput, RiskPolicy};

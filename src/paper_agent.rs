@@ -73,7 +73,7 @@ impl PaperAgent {
             } else if f<=s && xlm>1e-12 {
                 let fill=price*(1.0-SLIPPAGE_BPS/10000.0);
                 let proceeds=xlm*fill; let fee=proceeds*FEE_BPS/10000.0;
-                let avg_cost=if xlm>0.0{(initial-cash+realized+fees)/xlm}else{0.0};
+                let avg_cost: f64 = tx.query_row("SELECT price FROM paper_trades WHERE side='BUY' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).map_err(|e|e.to_string())?;
                 let pnl=proceeds-fee-xlm*avg_cost;
                 new_cash+=proceeds-fee; new_xlm=0.0; new_realized+=pnl; new_fees+=fee;
                 action="SELL"; confidence=0.55; reason=format!("5h SMA {:.6} at/below 20h SMA {:.6}; close paper position.",f,s);

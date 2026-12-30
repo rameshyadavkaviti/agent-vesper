@@ -376,10 +376,24 @@ impl MarketClient {
                 .map_err(|e| format!("Horizon aggregation request: {e}"))?
                 .error_for_status()
                 .map_err(|e| format!("Horizon aggregation HTTP status: {e}"))?;
-            let page: AggregationPage = response
-                .json()
+            let status = response.status();
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("unknown")
+                .to_owned();
+            let body = response
+                .text()
                 .await
-                .map_err(|e| format!("Horizon aggregation JSON: {e}"))?;
+                .map_err(|e| format!("Horizon aggregation body read: {e}"))?;
+            let page: AggregationPage = serde_json::from_str(&body).map_err(|e| {
+                let preview: String = body.chars().take(240).collect();
+                format!(
+                    "Horizon aggregation decode failed (HTTP {}, content-type {}): {}; body preview: {}",
+                    status, content_type, e, preview
+                )
+            })?;
             for row in page._embedded.records {
                 let parse = |v: &str, field: &str| -> Result<f64, String> {
                     let n = v

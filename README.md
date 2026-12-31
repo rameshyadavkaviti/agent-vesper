@@ -52,12 +52,32 @@ The production runtime is Rust (stable), Tokio, Axum, and SQLite. Python/FastAPI
 | GET | `/v1/wallet/observe` | Bearer token |
 | GET | `/v1/portfolio/observe` | Bearer token |
 | POST | `/v1/transactions/intent/validate` | Bearer token |
+| GET | `/v1/skills` | Bearer token |
+| POST | `/v1/skills` | Bearer token |
+| POST | `/v1/skills/enable` | Bearer token |
+| POST | `/v1/skills/execute` | Bearer token |
+| POST | `/v1/cognition/knowledge` | Bearer token |
+| POST | `/v1/cognition/recall` | Bearer token |
+| POST | `/v1/cognition/experiences` | Bearer token |
+| GET | `/v1/cognition/metrics` | Bearer token |
 | GET | `/v1/signer/status` | Bearer token |
 | POST | `/v1/transactions/sign` | Bearer token; locked by default |
 | POST | `/v1/events` | Bearer token |
 | GET | `/v1/events?limit=50` | Bearer token |
 
 Set `VESPER_API_TOKEN` directly in Railway secrets. Never commit or share it. Without it, private routes return HTTP 503.
+
+## Cognitive knowledge and experience foundation
+
+The runtime now includes an authenticated, persistent cognitive knowledge foundation sharing the existing SQLite database and compiled Skill registry:
+
+- Versioned semantic documents with source provenance, evidence tier, confidence, deterministic chunking, and supersession history.
+- Bounded episodic records linked to caller-reported evaluator signal references; conflicting replays are rejected.
+- Goal-directed lexical retrieval across knowledge, recent experiences, and registered Skill manifests. The result is a recommendation/context only; it does not execute Skills.
+- Separate authorities for semantic knowledge, episodic experience, procedural Skill manifests, and deterministic risk/transaction policy.
+- Financial experience learning remains rejected until outcomes can be reconciled against an authoritative realized-outcome ledger.
+
+This is a cognitive memory and retrieval foundation, not a complete cognitive orchestrator, semantic embedding system, autonomous research engine, or self-modifying agent. See [Cognitive Engine](docs/COGNITIVE_ENGINE.md) and [Cognitive Integration Review](docs/COGNITIVE_INTEGRATION_REVIEW.md).
 
 ## Configuration
 - `PORT` (default 8080)

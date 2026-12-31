@@ -1,0 +1,245 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "domain": "Cryptocurrency History Social Psychology",
+  "mechanisms": [
+    {
+      "mechanism_id": "SP-001",
+      "name": "Social Identity & Crypto Tribalism",
+      "psychological_foundation": "Social Identity Theory (Tajfel & Turner, 1979) — in-group favoritism, out-group derogation, and self-esteem derived from group membership.",
+      "source_refs": [
+        "PSY-01",
+        "PSY-08",
+        "PSY-12"
+      ],
+      "triggering_conditions": [
+        "Competing protocol upgrades, forks, or narrative battles",
+        "External criticism from regulators, traditional finance, or rival communities",
+        "Shared financial hardship during prolonged bear markets"
+      ],
+      "observable_signals": [
+        "High density of in-group slang ('HODL', 'wagmi', 'maxis') and us-vs-them framing",
+        "Hostile downvote/quote-tweet storms targeting external skeptics",
+        "Persistent posting loyalty despite steep price drawdowns"
+      ],
+      "detection_methods": [
+        "Cross-community lexical similarity and out-group hostility classifiers",
+        "Reply/quote-graph polarization metrics (echo-chamber modularity)",
+        "Retention of unique active authors across negative return regimes"
+      ],
+      "expected_behavioral_consequences": [
+        "Inelastic holding behavior during crashes ('diamond hands')",
+        "Suppressed internal dissent and delayed recognition of fundamental/protocol flaws",
+        "High susceptibility to confirmation bias and selective information sharing"
+      ],
+      "competing_explanations": [
+        "Coordinated paid brand ambassadors simulating grassroots loyalty",
+        "Rational alignment of financial incentives (bagholders defending asset value)"
+      ],
+      "limitations": [
+        "Language polarity conflates genuine ideological conviction with performative memes",
+        "Hard to separate true identity fusion from mercenary airdrop/engagement farming"
+      ],
+      "validation_methods": [
+        "Longitudinal cohort retention tracking across multi-year bear-to-bull transitions",
+        "Comparison of author sentiment persistence vs. verifiable event shocks"
+      ]
+    },
+    {
+      "mechanism_id": "SP-002",
+      "name": "FOMO-Driven Speculative Entry & Euphoria Contagion",
+      "psychological_foundation": "Emotional Contagion (Hatfield et al., 1993), Social Comparison, Greed & Overconfidence.",
+      "source_refs": [
+        "PSY-04",
+        "PSY-10",
+        "PSY-11",
+        "PSY-13",
+        "PSY-18"
+      ],
+      "triggering_conditions": [
+        "Rapid multi-day price appreciation triggering 'Top Mover' visibility",
+        "Viral profit screenshots and influencer endorsements on X, Reddit, TikTok, Telegram",
+        "Broad macro liquidity expansion or narrative milestones (e.g., halving hype)"
+      ],
+      "observable_signals": [
+        "Sharp spike in unique new posters/retail search queries",
+        "Elevated sentiment velocity over short rolling windows (15m–4h)",
+        "Surge in impulsive market orders, leverage, and low-due-diligence entry chatter"
+      ],
+      "detection_methods": [
+        "Z-score monitoring of rolling sentiment velocity paired with new-author inflow rate",
+        "Lexicon/LLM classification of urgency framing ('last chance', 'going to miss it')",
+        "Cross-referencing attention spikes with post-event abnormal return decay"
+      ],
+      "expected_behavioral_consequences": [
+        "Over-allocation and leverage clustering near local price peaks",
+        "Heightened short-term volatility followed by mean-reverting negative abnormal returns"
+      ],
+      "competing_explanations": [
+        "Genuine institutional adoption or structural demand shock (e.g., ETF approvals)",
+        "Automated momentum-trading algorithms driving upward candles independent of retail chatter"
+      ],
+      "limitations": [
+        "High attention accompanies both sustainable breakouts and blow-off tops",
+        "Survey measures of FOMO show stronger effect sizes in novice vs. strategic traders"
+      ],
+      "validation_methods": [
+        "Out-of-sample event studies tracking 7-day to 30-day forward abnormal returns",
+        "Stratification by trader experience proxies and liquidity tier"
+      ]
+    },
+    {
+      "mechanism_id": "SP-003",
+      "name": "FUD-Triggered Panic & Capitulation Contagion",
+      "psychological_foundation": "Loss Aversion & Prospect Theory (Kahneman & Tversky, 1979) coupled with acute uncertainty aversion.",
+      "source_refs": [
+        "PSY-03",
+        "PSY-09",
+        "PSY-10",
+        "PSY-13"
+      ],
+      "triggering_conditions": [
+        "Exchange insolvencies, hacks, stablecoin depegs (e.g., Terra/FTX)",
+        "Abrupt geopolitical or macroeconomic shocks (e.g., COVID-19 crash)",
+        "Sudden coordinated negative rumors or regulatory enforcement announcements"
+      ],
+      "observable_signals": [
+        "Spiking negative polarity and crisis/insolvency keyword frequency",
+        "Surge in withdrawal-panic discussion and forced-liquidation chatter",
+        "Asymmetric downside volatility with widening bid-ask spreads"
+      ],
+      "detection_methods": [
+        "FUD intensity index combining panic terminology with message-rate acceleration",
+        "Liquidity-stress coupling check (negative sentiment + sudden spread widening)",
+        "Source credibility weighting to distinguish verified filings from unsubstantiated rumors"
+      ],
+      "expected_behavioral_consequences": [
+        "Impulsive market selling at trough liquidity",
+        "Short-term overshooting followed by partial relief bounce if solvency risk is contained"
+      ],
+      "competing_explanations": [
+        "Rational repricing of genuine insolvency, fraud, or existential regulatory risk",
+        "Mechanical cascading margin liquidations independent of discretionary panic"
+      ],
+      "limitations": [
+        "Peak fear sentiment does NOT reliably mark a permanent price bottom",
+        "Panic posts are frequently deleted afterward, biasing historical archives"
+      ],
+      "validation_methods": [
+        "Point-in-time archival snapshots before moderation/deletion",
+        "Separating solvency-failure events (no rebound) from rumor shocks (rapid rebound)"
+      ]
+    },
+    {
+      "mechanism_id": "SP-004",
+      "name": "Cognitive Dissonance & Post-Loss Rationalization",
+      "psychological_foundation": "Cognitive Dissonance Theory (Festinger, 1957) and Motivated Reasoning.",
+      "source_refs": [
+        "PSY-02",
+        "PSY-09",
+        "PSY-12"
+      ],
+      "triggering_conditions": [
+        "Steep drawdowns contradicting strongly held bullish public commitments",
+        "Failed protocol promises, delayed roadmaps, or partial exploits",
+        "Prolonged sideways stagnation eroding opportunity cost"
+      ],
+      "observable_signals": [
+        "Reframing negative catalysts as 'healthy pullbacks', 'FUD attacks', or 'long-term accumulation'",
+        "Shifting goalposts on valuation horizons (from short-term trade to 'multi-year hold')",
+        "Escalating hostility toward bearers of contradictory evidence"
+      ],
+      "detection_methods": [
+        "Temporal tracking of framing shifts in the same cohort before vs. after drawdowns",
+        "Blame-externalization linguistic markers ('manipulation', 'whales', 'conspiracy')"
+      ],
+      "expected_behavioral_consequences": [
+        "Refusal to cut losses despite deteriorating fundamentals",
+        "Vulnerability to sunk-cost doubling down during terminal collapses"
+      ],
+      "competing_explanations": [
+        "Disciplined long-term fundamental conviction unrelated to short-term price",
+        "Strategic exit-liquidity promotion by large holders seeking to sell into retail dip-buyers"
+      ],
+      "limitations": [
+        "Textual optimism after losses cannot easily distinguish naive belief from cynical shilling"
+      ],
+      "validation_methods": [
+        "Longitudinal tracking of cohorts across full crash-and-recovery cycles"
+      ]
+    },
+    {
+      "mechanism_id": "SP-005",
+      "name": "Informational Cascades & Authority-Driven Herding",
+      "psychological_foundation": "Informational Cascades & Reputational Herding (Hirshleifer & Teoh, 2003).",
+      "source_refs": [
+        "PSY-07",
+        "PSY-12",
+        "PSY-18"
+      ],
+      "triggering_conditions": [
+        "High asset valuation uncertainty (lack of cash-flow anchors)",
+        "Visible endorsement or action by prominent founders, VCs, or influencers",
+        "Rapid price momentum appearing to validate early entrants"
+      ],
+      "observable_signals": [
+        "Synchronized narrative convergence across disconnected communities after a single KOL post",
+        "High imitation rate with declining original analytical content",
+        "Sequential autocorrelation of attention spikes"
+      ],
+      "detection_methods": [
+        "Information-cascade graph tracing from seed nodes (influencers/founders) to secondary cohorts",
+        "Originality-ratio monitoring (original posts vs. retweets/template echoes)"
+      ],
+      "expected_behavioral_consequences": [
+        "Fragile consensus susceptible to sudden reversal when a credible counter-signal appears",
+        "Concentrated crowding in trending narratives or newly launched tokens"
+      ],
+      "competing_explanations": [
+        "Spurious herding: independent rational reaction to the same public macro/news release"
+      ],
+      "limitations": [
+        "KOL endorsements may occur concurrently with undisclosed sponsorship or private allocations"
+      ],
+      "validation_methods": [
+        "Lead-lag Granger/transfer-entropy tests comparing seed-node timestamps vs. community volume"
+      ]
+    },
+    {
+      "mechanism_id": "SP-006",
+      "name": "Coordinated Social Manipulation & Bot Amplification",
+      "psychological_foundation": "Exploitation of Social Proof, Urgency Heuristics, and Automated Emotional Contagion.",
+      "source_refs": [
+        "PSY-16",
+        "PSY-17"
+      ],
+      "triggering_conditions": [
+        "Low-liquidity tokens vulnerable to sharp short-term price impact",
+        "Unregulated cross-platform messaging ecosystems (Twitter/X to Telegram funnels)"
+      ],
+      "observable_signals": [
+        "Bursts of automated accounts sharing invite links (e.g., 93% to Telegram pump-and-dump channels in documented Twitter bot study)",
+        "Near-identical promotional templates posted within seconds/minutes",
+        "Abnormal pre-announcement trading volume followed by vertical spike and rapid dump"
+      ],
+      "detection_methods": [
+        "Bot-likelihood & account-age scoring + text-template duplication clustering",
+        "Cross-platform funnel tracking (social invite link redirection anomalies)",
+        "Timing-synchrony anomaly scoring aligned with thin-book volume spikes"
+      ],
+      "expected_behavioral_consequences": [
+        "Manufactured appearance of organic euphoria trapping late retail buyers",
+        "Rapid post-peak collapse and erosion of overall market trust"
+      ],
+      "competing_explanations": [
+        "Legitimate viral meme spread or grassroots airdrop/community marketing campaign"
+      ],
+      "limitations": [
+        "Adaptive manipulators constantly modify bot language (including LLM-paraphrased text) to evade duplication filters"
+      ],
+      "validation_methods": [
+        "Precision/recall benchmarking against documented historical pump-and-dump event archives"
+      ]
+    }
+  ]
+}

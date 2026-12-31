@@ -1,0 +1,213 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "purpose": "Verified public and research-documented longitudinal datasets for VESPER Behavioral Intelligence.",
+  "datasets": [
+    {
+      "dataset_id": "DS-001",
+      "name": "Reddit Meme Stock Social Network Datasets (GME, AMC, BB)",
+      "source_ref": "SRC-15",
+      "platform": "Reddit (multiple financial subreddits incl. r/WallStreetBets)",
+      "assets_covered": [
+        "GME",
+        "AMC",
+        "BB"
+      ],
+      "time_coverage": {
+        "start": "2020-06-01",
+        "end": "2021-08-31",
+        "notes": "GME spans 6 months pre-frenzy through 8 months post-frenzy; AMC and BB capture Jan 2021 and June 2021 surges."
+      },
+      "granularity": "Post- and comment-level timestamped user interaction graph",
+      "collection_method": "Reddit API and keyword queries",
+      "availability": "Public data descriptor / academic release (ResearchGate ID: 384698953)",
+      "key_variables": [
+        "user_id",
+        "post_id",
+        "comment_id",
+        "interaction_edges",
+        "timestamp"
+      ],
+      "limitations": [
+        "Keyword filtering can omit slang or implicit ticker references",
+        "Heavy-tailed user activity (1 to thousands of actions per user; median near minimum)",
+        "Platform API changes affect exact live reproducibility",
+        "Selection bias toward hyper-active retail traders"
+      ],
+      "vesper_use_cases": [
+        "herding_cascade_detection",
+        "influencer_concentration",
+        "bot_anomaly_baseline",
+        "event_study_validation"
+      ]
+    },
+    {
+      "dataset_id": "DS-002",
+      "name": "Reddit Financial Image Post Sentiment Dataset",
+      "source_ref": "SRC-16",
+      "platform": "Reddit (financial subreddits)",
+      "assets_covered": [
+        "Equities",
+        "General Capital Markets",
+        "Meme/Retail Assets"
+      ],
+      "time_coverage": {
+        "features_csv": "2021-10-01 to 2022-02-25",
+        "comments_csv": "2021-11-12 to 2022-02-25",
+        "meta_time_series_csv": "2021-11-14 to 2022-02-25"
+      },
+      "granularity": "20-minute, hourly, and daily aggregatable time series",
+      "collection_method": "Automated Reddit scraping pipeline with custom text and image sentiment extraction; hashed submission IDs for privacy",
+      "availability": "Open access (Data in Brief 45, 2022, 108759; OPUS Augsburg)",
+      "key_variables": [
+        "hashed_submission_id",
+        "timestamp",
+        "static_image_text_sentiment",
+        "comment_sentiment_timeseries",
+        "meta_engagement_timeseries"
+      ],
+      "limitations": [
+        "Short ~3–5 month shared window",
+        "Staggered start dates across the three CSV files",
+        "Custom sentiment model biases; hashed IDs prevent author-level network tracking"
+      ],
+      "vesper_use_cases": [
+        "multimodal_meme_sentiment",
+        "intraday_sentiment_decay",
+        "comment_lifecycle_dynamics"
+      ]
+    },
+    {
+      "dataset_id": "DS-003",
+      "name": "Robintrack Retail Holdings & Herding Event Dataset",
+      "source_ref": "SRC-12",
+      "platform": "Robinhood (via Robintrack API archive)",
+      "assets_covered": [
+        "US Equities (broad cross-section incl. high-attention stocks)"
+      ],
+      "time_coverage": {
+        "start": "2018-05",
+        "end": "2020-08",
+        "notes": "Robintrack data feed ceased after Robinhood deprecated its public popularity API endpoint."
+      },
+      "granularity": "Hourly/daily user count holding each ticker",
+      "collection_method": "Automated polling of Robinhood's public popularity endpoint archived by Robintrack",
+      "availability": "Historical academic archive (referenced in Barber et al. 2022, Journal of Finance)",
+      "key_variables": [
+        "ticker",
+        "timestamp",
+        "users_holding",
+        "daily_user_change",
+        "top_mover_indicator"
+      ],
+      "limitations": [
+        "Tracks number of accounts holding >=1 share, NOT dollar position size or short sales",
+        "Feed discontinued in 2020 (platform access change)",
+        "Skews toward younger, smaller-balance, fintech retail investors"
+      ],
+      "vesper_use_cases": [
+        "attention_induced_buying_benchmark",
+        "post_herding_reversal_calibration",
+        "outage_natural_experiment"
+      ]
+    },
+    {
+      "dataset_id": "DS-004",
+      "name": "Yahoo! Finance & Raging Bull Message Board Corpus (Historical Benchmark)",
+      "source_ref": "SRC-08",
+      "platform": "Yahoo! Finance, Raging Bull",
+      "assets_covered": [
+        "45 US Stocks (DJIA and DJIA/internet components in sample)"
+      ],
+      "time_coverage": {
+        "start": "2000-01",
+        "end": "2000-12",
+        "notes": "Historical benchmark (>1.5 million messages) demonstrating disagreement-volume link."
+      },
+      "granularity": "Message-level timestamped posts aggregated to 15-min and daily",
+      "collection_method": "Web archiving of public financial message boards",
+      "availability": "Academic literature benchmark (Antweiler & Frank 2004, Journal of Finance)",
+      "key_variables": [
+        "message_text",
+        "bullish_bearish_classification",
+        "message_count",
+        "disagreement_index"
+      ],
+      "limitations": [
+        "Pre-social-media era (2000); platform format largely obsolete",
+        "Small economic magnitude of direct return predictability",
+        "High noise-to-signal ratio in individual posts"
+      ],
+      "vesper_use_cases": [
+        "disagreement_volume_relationship",
+        "historical_bubble_comparison"
+      ]
+    },
+    {
+      "dataset_id": "DS-005",
+      "name": "ECB Reddit AI-Based Retail Investor Sentiment Indicator",
+      "source_ref": "SRC-13",
+      "platform": "Reddit (financial subreddits)",
+      "assets_covered": [
+        "Equities",
+        "Macro/Retail Sentiment",
+        "Crypto Booms"
+      ],
+      "time_coverage": {
+        "start": "Multi-year covering pre-2021 through mid-2020s",
+        "notes": "Documents early-2021 retail frenzy and crypto boom spikes; weekend dip of 5–7 percentage points."
+      },
+      "granularity": "Daily / weekday-adjusted aggregate index",
+      "collection_method": "NLP/AI-based sentiment classification over Reddit retail finance discussions",
+      "availability": "Methodology & aggregate figures published in ECB Working Paper No. 3276",
+      "key_variables": [
+        "ai_sentiment_score",
+        "posting_volume",
+        "weekday_seasonality"
+      ],
+      "limitations": [
+        "Reddit users are not a random sample of total retail investors",
+        "Aggregate indicator masks cross-sectional asset-level manipulation",
+        "Underlying raw Reddit corpus not freely redistributed in full by ECB"
+      ],
+      "vesper_use_cases": [
+        "calendar_seasonality_normalization",
+        "macro_retail_mood_regime"
+      ]
+    },
+    {
+      "dataset_id": "DS-006",
+      "name": "Cryptocurrency Pump-and-Dump Forensics Dataset",
+      "source_ref": "SRC-14",
+      "platform": "Public messaging channels (pump groups) & crypto exchange OHLCV",
+      "assets_covered": [
+        "Low-to-mid-cap Cryptocurrencies"
+      ],
+      "time_coverage": {
+        "start": "2018",
+        "end": "2019",
+        "notes": "Documented in USENIX Security 2019 (Xu & Livshits); foundational empirical anatomy of coordinated manipulation."
+      },
+      "granularity": "High-frequency event-centered trading & announcement timestamps",
+      "collection_method": "Monitoring public pump-and-dump announcement channels paired with exchange market data",
+      "availability": "Academic research reference (arXiv:1811.10109)",
+      "key_variables": [
+        "coin_symbol",
+        "announcement_timestamp",
+        "pre_pump_volume",
+        "peak_return",
+        "exchange"
+      ],
+      "limitations": [
+        "Focused on Telegram-style overt pump groups; misses covert/private OTC coordination",
+        "Historical 2018–2019 exchange landscape differs from modern DEX/CEX hybrid markets",
+        "Wash trading and fake liquidity confound volume spikes"
+      ],
+      "vesper_use_cases": [
+        "manipulation_signature_detection",
+        "pre_pump_anomaly_scoring",
+        "false_fomo_filtering"
+      ]
+    }
+  ]
+}

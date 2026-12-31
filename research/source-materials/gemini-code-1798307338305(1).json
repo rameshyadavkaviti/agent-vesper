@@ -1,0 +1,417 @@
+{
+  "schema_version": "1.0.0",
+  "artifact": "REASONING_MECHANISMS",
+  "system": "VESPER",
+  "primary_objective": "Survival, capital preservation, and sustainable risk-adjusted capital growth",
+  "hidden_cot_policy": "PROHIBITED_FOR_STORAGE_AND_AUDIT",
+  "mechanisms": [
+    {
+      "id": "MECH-001",
+      "name": "Hierarchical Problem Decomposition & DAG Task Graph",
+      "category": "problem_decomposition",
+      "priority": "essential",
+      "source_ids": ["SRC-002", "SRC-006", "SRC-008"],
+      "formal_concept": "Factor a composite problem P into a bounded directed acyclic graph G = (V, E) of typed atomic sub-problems (data_fetch, numeric_calc, hypothesis_test, risk_check, synthesis) where edges encode strict data dependencies and parallel execution opportunities.",
+      "algorithm": [
+        "1. Parse user/event trigger into typed objective, decision horizon, reversibility, and capital-at-risk.",
+        "2. Check Skill/template registry for a verified static decomposition schema before invoking free-form LLM planning.",
+        "3. Decompose into <= MAX_SUBTASKS atomic nodes with explicit input/output schemas and dependency edges.",
+        "4. Validate acyclicity (topological sort), verify every quantitative node routes to deterministic code (not LLM text), and reject ungrounded speculative nodes.",
+        "5. Execute independent nodes concurrently; propagate structured outputs plus provenance IDs downstream.",
+        "6. Allow bounded single-level re-decomposition only if a node returns INSUFFICIENT_EVIDENCE or SCHEMA_ERROR."
+      ],
+      "inputs": {
+        "trigger_event": "object (query/market alert/portfolio signal)",
+        "risk_context": "object (capital, liquidity constraints, open exposures, mandate)",
+        "skill_templates": "array (pre-validated decomposition schemas)"
+      },
+      "outputs": {
+        "task_dag": "object (nodes[], edges[], depth, estimated_token_budget)",
+        "problem_definition": "object (goal, constraints, non-goals, decision_deadline)"
+      },
+      "state": "ephemeral DAG execution table with node_status in {pending, running, verified, failed, skipped}",
+      "preconditions": ["Strict schema validator active", "Deterministic compute sandbox available"],
+      "dependencies": ["MECH-009"],
+      "strengths": ["Parallelizes independent evidence fetches", "Isolates numeric errors to auditable nodes", "Prevents single-prompt cognitive overload"],
+      "limitations": ["Over-decomposition adds latency on simple queries", "LLM-authored DAGs can omit silent coupling (e.g., correlation spikes across positions)"],
+      "failure_modes": ["Missing hidden cross-node dependency", "Cyclic replanning loops", "Premature decomposition before clarifying ambiguous goals"],
+      "computational_cost": {
+        "latency_profile": "O(critical_path_depth)",
+        "token_overhead": "low-to-medium (1 planning call if no Skill template matches; 0 if templated)",
+        "optimization": "Cache reusable DAGs inside VESPER Skills; skip LLM planning for Tier 0/1 known workflows"
+      },
+      "integration": ["Feeds MECH-002, MECH-004, MECH-005", "Bounded by MECH-009 compute budget", "Logged to MECH-010 problem_definition"],
+      "vesper_applicability": "Separates thesis assessment, balance-sheet/liquidity checks, fee/slippage modeling, correlation/tail-risk stress tests, and execution constraints into independent verifiable steps."
+    },
+    {
+      "id": "MECH-002",
+      "name": "Competing Hypothesis Generation & Assumption Falsification",
+      "category": "hypothesis_and_assumptions",
+      "priority": "essential",
+      "source_ids": ["SRC-001", "SRC-025", "SRC-029"],
+      "formal_concept": "Maintain explicit competing hypotheses H = {H_null, H_primary, H_alt_1, ..., H_tail} (always including the null/do-nothing hypothesis) and decompose each hypothesis into testable assumptions A_i with observable falsification criteria.",
+      "algorithm": [
+        "1. Always instantiate H_0 (null / status quo / hold cash) as baseline.",
+        "2. Generate >= 2 structurally distinct alternative hypotheses plus 1 adverse tail-risk scenario (prospective hindsight premortem: 'Assume 6 months later this decision caused a severe drawdown; what happened?').",
+        "3. Extract explicit assumptions per hypothesis tagged by epistemic_tier in {observed_fact, calculated_metric, inferred_pattern, unverified_assumption}.",
+        "4. Attach to every critical assumption: sensitivity (impact on EV/drawdown if false), current verification status, and observable invalidation signal.",
+        "5. Rank hypotheses on evidence alignment, asymmetry of payoff (upside vs tail loss), and assumption fragility — not narrative fluency."
+      ],
+      "inputs": {
+        "problem_definition": "object",
+        "retrieved_evidence": "array (provenance-tagged facts)"
+      },
+      "outputs": {
+        "hypotheses": "array ({id, label, thesis, key_assumptions[], expected_payoff_dist, tail_failure_mode})",
+        "assumption_register": "array ({id, claim, epistemic_tier, sensitivity, falsification_condition})"
+      },
+      "state": "hypothesis_matrix persisted in decision draft until MECH-010 commit",
+      "preconditions": ["Neutral prompt framing without user P&L or directional anchor"],
+      "dependencies": ["MECH-001", "MECH-004"],
+      "strengths": ["Directly combats WYSIATI and confirmation bias", "Premortem surfaces ~30% more failure causes (SRC-029)", "Makes hidden assumptions explicitly auditable"],
+      "limitations": ["LLMs may generate cosmetic variants of the same thesis", "Cannot enumerate true 'unknown unknowns' outside training/data distribution"],
+      "failure_modes": ["Strawman alternatives favoring primary thesis", "Correlation collapse ignored in tail scenario", "Assumption bloat obscuring critical load-bearing assumptions"],
+      "computational_cost": {
+        "latency_profile": "1 structured generation pass (Tier 2/3 only)",
+        "token_overhead": "medium (~600-1500 tokens structured JSON)",
+        "optimization": "Mandate structural contrast axes (macro regime, liquidity shock, execution cost, counterparty risk) instead of open-ended brainstorming; skip for Tier 0/1"
+      },
+      "integration": ["Consumes MECH-004 evidence", "Debiased by MECH-008", "Verified step-by-step by MECH-005", "Frozen into MECH-010 invalidation conditions"],
+      "vesper_applicability": "Forces every capital allocation thesis to compete against Cash/No-Trade, Liquidity-Squeeze, Fee/Slippage-Erosion, and Regime-Break scenarios."
+    },
+    {
+      "id": "MECH-003",
+      "name": "Bounded Multi-Path Exploration (Tree / Graph / Backtracking)",
+      "category": "search_and_exploration",
+      "priority": "later",
+      "source_ids": ["SRC-002", "SRC-006", "SRC-007", "SRC-013", "SRC-024b"],
+      "formal_concept": "Explore state-space graphs G = (V, E) via BFS/DFS/beam search (ToT), aggregation-enabled DAGs (GoT), or sandboxed MCTS (LATS) with UCT exploration-exploitation balancing and rollback on constraint violation.",
+      "algorithm": [
+        "1. Verify environment is SANDBOXED/REVERSIBLE (code test, backtest, discrete optimization); abort if live capital side-effects exist.",
+        "2. Set hard caps: max_depth D, branching_factor k, max_node_expansions N, wall_clock_ms, token_cap.",
+        "3. Expand candidate actions/branches from selected frontier node using UCT or beam ranking.",
+        "4. Score states strictly with deterministic simulator metrics or calibrated verifier — never raw ungrounded LLM optimism alone.",
+        "5. Backtrack immediately on hard-constraint violation; merge compatible partial solutions only via typed GoT aggregation operator.",
+        "6. Terminate early when feasible solution satisfies threshold or marginal score gain < epsilon."
+      ],
+      "inputs": {
+        "sandbox_env": "callable (pure/reversible simulator)",
+        "objective_fn": "callable (risk-adjusted utility with penalties)",
+        "search_budget": "object (max_depth, branching_factor, max_nodes, token_cap)"
+      },
+      "outputs": {
+        "best_path": "array (nodes and transitions)",
+        "pareto_frontier": "array (top non-dominated candidates)",
+        "pruned_branches": "array (reason codes)"
+      },
+      "state": "in-memory search tree/graph with visit counts N(s) and empirical values V(s)",
+      "preconditions": ["Reversible simulator exists", "Deterministic or verifiable state evaluator exists"],
+      "dependencies": ["MECH-005", "MECH-009"],
+      "strengths": ["Dramatically improves combinatorial/planning problems (e.g., Game of 24: 4% -> 74%)", "GoT aggregation compresses parallel sub-results"],
+      "limitations": ["Very high token/API cost", "Static GoT graphs are brittle (SRC-024b)", "MCTS iterative improvement remains unsolved for open-ended language (SRC-013)", "Dangerous if evaluator is noisy/overfitted (reward hacking)"],
+      "failure_modes": ["Branching explosion", "Overfitting to simulator quirks", "Noisy heuristic traps search in deceptive local optima", "Accidental side-effect execution"],
+      "computational_cost": {
+        "latency_profile": "O(k * D) sequential to O(N) total calls",
+        "token_overhead": "very high (10x-50x single pass)",
+        "optimization": "Defer full ToT/LATS from core v1; use GoT-style single-level parallel fan-out + merge in v1, reserving iterative MCTS strictly for offline strategy-research/code-synthesis Skills"
+      },
+      "integration": ["Uses MECH-005 verifier for pruning", "Governed by MECH-009 tier gating"],
+      "vesper_applicability": "Not for live trading decisions. Applicable later to offline portfolio rebalancing optimization, multi-leg hedging construction, or automated Skill/code debugging against unit tests."
+    },
+    {
+      "id": "MECH-004",
+      "name": "Provenance-Bound ReAct (Evidence Retrieval & Deterministic Tool Execution)",
+      "category": "evidence_and_action",
+      "priority": "essential",
+      "source_ids": ["SRC-003", "SRC-008", "SRC-009"],
+      "formal_concept": "Interleaved discrete Thought-Action-Observation loop constrained to typed read-only retrieval tools and deterministic compute engines, recording cryptographic/URI provenance, observation timestamps, and freshness TTLs.",
+      "algorithm": [
+        "1. Emit concise structured action intent (no hidden prose dump) specifying tool_name, arguments, and target claim_id.",
+        "2. Check permission gate: read-only/sandbox tools execute directly; state-changing/capital tools are hard-blocked until MECH-005 + MECH-010 clearance.",
+        "3. Execute tool; wrap raw output in untrusted-data envelope with source_uri, fetched_at_utc, data_as_of_utc, schema_version, and staleness_flag.",
+        "4. Detect conflicts across independent sources (variance > tolerance => trigger CONFLICT status for MECH-002/005).",
+        "5. Enforce loop detector: hash (tool_name, normalized_args); abort repetitive calls (max_retries=2, max_steps=6 for Tier 2, 12 for Tier 3)."
+      ],
+      "inputs": {
+        "information_needs": "array (missing claim/metric queries)",
+        "tool_registry": "object (typed APIs, market feeds, filing stores, Python compute sandbox)"
+      },
+      "outputs": {
+        "evidence_bundle": "array ({evidence_id, claim_links[], value, unit, source_uri, as_of_utc, fetched_at_utc, freshness_status, conflict_group})",
+        "tool_trace": "array (structured audit log without internal CoT)"
+      },
+      "state": "append-only session evidence store with deduplication cache",
+      "preconditions": ["Strict tool permission separation (read vs write)", "Deterministic numerical calculator (fees, slippage, FX, VaR)"],
+      "dependencies": ["MECH-001"],
+      "strengths": ["Eliminates pure memory-hallucination failures (56% -> 0% in SRC-003)", "Grounds numerical claims in auditable live data", "Creates verifiable provenance graph"],
+      "limitations": ["47% of ReAct failures are reasoning/repetition loops (SRC-003)", "23% come from empty/noisy retrieval", "Susceptible to prompt injection inside retrieved external text"],
+      "failure_modes": ["Stale market quotes treated as live", "Unit/currency mismatch", "Infinite query loops", "Indirect prompt injection from web/news payloads"],
+      "computational_cost": {
+        "latency_profile": "Bound by external API I/O + max_steps cap",
+        "token_overhead": "medium (grows with observation payload — requires schema projection/summarization)",
+        "optimization": "Cache immutable historical facts; project JSON API responses to essential fields only; batch parallel independent reads"
+      },
+      "integration": ["Supplies evidence_bundle to MECH-002, MECH-005, MECH-010", "Triggers Reflexion-style retry (SRC-009) only when external tool returns actionable error"],
+      "vesper_applicability": "Core backbone for fetching order-book depth, bid-ask spread, funding/borrow rates, corporate filings, fee schedules, and running deterministic slippage/liquidity/Kelly simulations."
+    },
+    {
+      "id": "MECH-005",
+      "name": "Tiered Independent Verification & Step-Level Error Detection",
+      "category": "independent_verification",
+      "priority": "essential",
+      "source_ids": ["SRC-004", "SRC-010", "SRC-011", "SRC-012", "SRC-014", "SRC-017", "SRC-018"],
+      "formal_concept": "Decouple claim/plan generation from verification using three orthogonal external checkers: (L1) deterministic rule/math invariants, (L2) provenance/entailment checks against raw retrieved data, and (L3) blind independent/heterogeneous critic model tasked solely with locating the earliest unsupported step.",
+      "algorithm": [
+        "1. L1 Deterministic Gate: Re-execute all arithmetic (PnL, fees, slippage, leverage, correlation, VaR, position sizing, liquidity % of ADV) in Python; enforce hard survival invariants (max drawdown cap, max single-name exposure, margin buffer).",
+        "2. L2 Provenance & Freshness Gate: Verify every factual claim cites an existing evidence_id in MECH-004, numbers match source within rounding tolerance, and data_as_of_utc <= TTL.",
+        "3. L3 Independent Blind Critic (Tier 2/3): Send structured artifact (claims + evidence, stripped of proposer confidence and framing prose) to an isolated verifier prompt — ideally a DIFFERENT model family on Tier 3 (18%-77% oracle error reduction potential, SRC-017) — outputting ProcessBench-style verdict: {first_error_step_index | -1, error_type, severity, missing_evidence[]}.",
+        "4. NO blind self-correction retry without new external signal (SRC-014): if L1/L2/L3 flags a factual gap, route back to MECH-004; if L1 invariant fails, hard-reject or deterministically resize.",
+        "5. Never use homogeneous role-play debate as default (SRC-016, SRC-018); if adversarial check runs, structure as non-zero-sum ColMAD evidence discovery (SRC-017)."
+      ],
+      "inputs": {
+        "candidate_decision": "object (structured claims, calcs, hypothesis, proposed action)",
+        "evidence_bundle": "array (from MECH-004)",
+        "hard_risk_policy": "object (non-negotiable survival limits)"
+      },
+      "outputs": {
+        "verification_report": "object ({overall_status: PASS|FAIL|ABSTAIN, l1_results[], l2_results[], l3_first_error_step, defects[], unresolved_conflicts[]})"
+      },
+      "state": "stateless per audit (prevents anchoring to prior pass); results persisted to MECH-010",
+      "preconditions": ["Strict separation of proposer and verifier context windows", "Deterministic Python risk kernel independent of LLM"],
+      "dependencies": ["MECH-004"],
+      "strengths": ["Catches process errors even behind plausible conclusions (SRC-011)", "Eliminates ungrounded self-correction degradation (SRC-014)", "Exploits cross-family error decorrelation (SRC-017)"],
+      "limitations": ["Trained neural PRMs fail to generalize OOD and underperform maj@8 in Bo8 without curated human labels (SRC-012)", "L3 verifier still vulnerable to shared training-corpus blind spots"],
+      "failure_modes": ["Verifier rubber-stamping persuasive prose", "Shared vendor hallucination", "Over-strict false rejections freezing valid hedges (measure via F1, not recall alone)"],
+      "computational_cost": {
+        "latency_profile": "L1/L2: <50ms deterministic; L3: 1 parallel call (Tier 2/3)",
+        "token_overhead": "low (L1/L2 = 0 tokens); medium (L3 = ~1x structured payload)",
+        "optimization": "Always short-circuit on L1/L2 failures before paying for L3; defer fine-tuned neural PRM until >= 2,000 domain-labeled VESPER audit traces exist"
+      },
+      "integration": ["Gates MECH-010 commit", "Provides error feedback to MECH-004", "Prevents debate flip-damage tracked by SRC-018 Flip-Test"],
+      "vesper_applicability": "Primary defense against fatal capital mistakes: bad fee assumptions, hidden leverage, stale prices, unhedged correlation, or thesis built on an unsupported premise."
+    },
+    {
+      "id": "MECH-006",
+      "name": "Self-Consistency & Answer-Distribution Aggregation",
+      "category": "aggregation_and_consistency",
+      "priority": "useful",
+      "source_ids": ["SRC-005", "SRC-016", "SRC-018"],
+      "formal_concept": "Sample K independent structured outputs {(r_i, y_i)} at temperature T > 0 over a discrete action/verdict space Y (e.g., {BUY, HOLD, REDUCE, ABSTAIN} or numeric bucket), and aggregate via unweighted majority vote or dispersion-aware rule — NOT naive weighted probability averaging.",
+      "algorithm": [
+        "1. Trigger only on Tier 2/3 ambiguous discrete judgments (not arithmetic or deterministic lookups).",
+        "2. Sample K=3 (Tier 2) or K=5 (Tier 3) independent completions with identical evidence_bundle but randomized evidence ordering (mitigates order bias).",
+        "3. Parse canonical structured answer y_i (discard unparseable outputs; flag parse_fail_rate).",
+        "4. Compute vote distribution, agreement_ratio = max_count / K, and minority_dissent reasons.",
+        "5. Decision rule: if agreement_ratio < quorum_threshold (e.g., 0.80 for Tier 3 capital deployment), DO NOT force consensus — escalate to ABSTAIN / smaller size / human review."
+      ],
+      "inputs": {
+        "normalized_prompt_payload": "object (evidence_bundle + schema)",
+        "K": "integer (3 or 5)",
+        "quorum_threshold": "float"
+      },
+      "outputs": {
+        "aggregated_verdict": "string|null",
+        "vote_distribution": "object",
+        "agreement_ratio": "float",
+        "dissent_items": "array"
+      },
+      "state": "ephemeral sample batch",
+      "preconditions": ["Discrete canonical answer schema", "No cross-sample visibility during sampling (strict independence)"],
+      "dependencies": ["MECH-004", "MECH-009"],
+      "strengths": ["Outperforms naive homogeneous MAD at 1/3 token cost (SRC-016, SRC-018)", "Preserves minority dissent signals instead of washing them out", "Simple, reproducible, hyperparameter-light"],
+      "limitations": ["Linear Kx cost", "Amplifies systematic bias if all samples share the same faulty premise/training error", "Not directly suited for open-ended prose synthesis"],
+      "failure_modes": ["Correlated hallucinations yield false 100% agreement", "Semantic equivalence failures when string-matching non-canonical answers"],
+      "computational_cost": {
+        "latency_profile": "Parallelized batch = ~1.2x single-call latency",
+        "token_overhead": "Kx (3x at Tier 2, 5x at Tier 3)",
+        "optimization": "Adaptive early stop: sample 2 first; if both agree on non-deploy/PASS low-risk path, stop; only sample 3rd-5th on disagreement or high capital stakes"
+      },
+      "integration": ["Feeds dispersion signal into MECH-007 uncertainty estimator", "Pairs with MECH-008 order randomization"],
+      "vesper_applicability": "Cheap, high-reliability replacement for multi-round homogeneous debate when resolving ambiguous qualitative catalysts (e.g., earnings guidance tone, regulatory risk classification)."
+    },
+    {
+      "id": "MECH-007",
+      "name": "Dual-Channel Uncertainty Estimation & Calibration",
+      "category": "uncertainty_and_calibration",
+      "priority": "essential",
+      "source_ids": ["SRC-021", "SRC-022", "SRC-030", "SRC-031"],
+      "formal_concept": "Decompose total decision uncertainty into (1) LLM epistemic confabulation uncertainty via discrete Semantic Entropy across sampled meanings, (2) data/aleatoric market uncertainty from historical volatility/spreads/missingness/conflicts, and (3) empirical model calibration mapped via historical Brier/ECE curves to position-sizing haircuts.",
+      "algorithm": [
+        "1. Compute Semantic Entropy SE over K sampled rationales/claims (cluster by bi-directional entailment or canonical schema equivalence; H = -sum p(c) log p(c)). High SE => likely confabulation => block deployment / fetch more evidence.",
+        "2. Compute Data & Regime Uncertainty DU from non-LLM signals: staleness, missing critical fields, cross-source conflicts, realized vol vs regime norm, bid-ask spread widening, tail-index skew.",
+        "3. Combine conservative lower confidence bound with historical out-of-sample calibration table (bin verbal/logit P(True) -> empirical accuracy via isotonic regression or Platt scaling trained on resolved MECH-010 records).",
+        "4. Pass calibrated probability p_cal and variance sigma^2 into deterministic fractional-Kelly / tail-risk position sizer: position <= min(k_frac * f_kelly(p_cal, payoff_after_costs), max_drawdown_cap, max_pct_ADV). Never equate low SE with low market risk!"
+      ],
+      "inputs": {
+        "samples": "array (from MECH-006 or dedicated SE batch)",
+        "data_quality_metrics": "object (staleness, conflicts, missingness)",
+        "regime_metrics": "object (vol, spread, liquidity depth)",
+        "calibration_map": "object (versioned empirical reliability curve)"
+      },
+      "outputs": {
+        "semantic_entropy": "float",
+        "data_uncertainty_score": "float",
+        "raw_confidence": "float",
+        "calibrated_probability": "float",
+        "epistemic_warning_flags": "array",
+        "sizing_haircut_multiplier": "float (0.0 to 1.0)"
+      },
+      "state": "versioned calibration_map updated strictly out-of-sample as ADRs resolve",
+      "preconditions": ["Minimum historical resolved dataset for Platt/isotonic calibration (default to heavy haircut prior to N=100 resolved forecasts)"],
+      "dependencies": ["MECH-004", "MECH-006", "MECH-010"],
+      "strengths": ["Separates LLM confabulation from true market uncertainty", "Semantic entropy catches careless hallucinations unsupervised (SRC-021)", "Proper scoring rule (Brier, SRC-030) aligns confidence honesty with capital sizing"],
+      "limitations": ["Semantic entropy is blind to systematic misconceptions, OOD regime shifts, and strategic deception (SRC-021)", "Calibration drifts abruptly during regime changes"],
+      "failure_modes": ["Confusing confident consensus with truth in a fat-tailed shock", "Full-Kelly blowup from slightly overconfident p_cal (SRC-031)", "Insufficient resolved sample size causing overfitting of calibration map"],
+      "computational_cost": {
+        "latency_profile": "Low if piggybacking on MECH-006 samples; +pair-entailment check O(K^2) tiny cost",
+        "token_overhead": "K=5 (~5x raw QA if dedicated; ~0.5x marginal if piggybacking on MECH-006)",
+        "optimization": "Use canonical structured-field equality before invoking LLM entailment classifier; use small fast NLI/DeBERTa verifier for cluster equivalence where applicable"
+      },
+      "integration": ["Gated by MECH-009 (skip SE on Tier 0/1 deterministic lookups)", "Directly modulates sizing cap in risk kernel", "Evaluated by Brier/ECE in MECH-010"],
+      "vesper_applicability": "Prevents classic AI trading ruin: turning uncalibrated LLM fluency ('high conviction') into oversized levered bets."
+    },
+    {
+      "id": "MECH-008",
+      "name": "Structural Cognitive Bias Detection & Correction",
+      "category": "bias_mitigation",
+      "priority": "essential",
+      "source_ids": ["SRC-001", "SRC-023", "SRC-024", "SRC-025", "SRC-027", "SRC-028", "SRC-029"],
+      "formal_concept": "Programmatically perturb and sanitize model inputs/ordering rather than relying on ineffective prompt warnings ('avoid bias'), detecting and neutralizing anchoring, framing, sycophancy, order bias, verbosity bias, loss-aversion/sunk-cost framing, and unverbalized hint reliance.",
+      "algorithm": [
+        "1. Context Stripping (Anti-Anchoring & Anti-Sycophancy): Before evaluating an asset/thesis, strip user opinions, entry price, unrealized P&L, analyst target anchors, and desired conclusion from the analyst sub-call.",
+        "2. Symmetric Framing Test (Anti-Framing & Reflection Effect): On Tier 3 decisions, run paired evaluation framed once as 'consider opening fresh position' vs 'currently holding; consider exiting' (endowment/sunk-cost delta check). Flag if recommendation flips without transaction-cost justification.",
+        "3. Option-Order Permutation (Anti-Order Bias): Randomly permute candidate hypothesis/option order across MECH-006 samples; flag sensitivity if verdict tracks position slot.",
+        "4. Length/Verbosity Normalization (Anti-Verbosity Bias): Force verifier L3 inputs into concise canonical JSON tables; strip persuasive adjectives.",
+        "5. Premortem Inversion: Require concrete failure mechanics before allowing action PASS."
+      ],
+      "inputs": {
+        "raw_prompt_context": "object",
+        "candidate_options": "array",
+        "portfolio_state": "object (entry_price, unrealized_pnl — isolated from neutral valuation step)"
+      },
+      "outputs": {
+        "sanitized_context": "object",
+        "bias_flags": "array ({bias_type, severity, flip_detected, detail})",
+        "consistency_delta": "float"
+      },
+      "state": "stateless transform; bias_flags logged to MECH-010",
+      "preconditions": ["Strict separation between neutral valuation payload and execution/tax/cost payload (entry price only re-entered later strictly for tax/exit-cost math)"],
+      "dependencies": ["MECH-002", "MECH-006"],
+      "strengths": ["Directly addresses empirical failure of prompt-only debiasing (SRC-028)", "Counters RLHF-induced sycophancy (SRC-027)", "Detects hidden hint sensitivity highlighted by SRC-023/024"],
+      "limitations": ["Symmetric/swap checks double compute on Tier 3", "Cannot detect biases baked purely into pre-training weights for famous tickers/assets"],
+      "failure_modes": ["Tax-basis/commission cost accidentally stripped from final execution step", "Blind stripping removes genuinely informative context (e.g., mandate constraints)"],
+      "computational_cost": {
+        "latency_profile": "Context stripping = <5ms deterministic; swap/framing tests = 2x parallel on Tier 3",
+        "token_overhead": "0 tokens for stripping/normalization; 2x single evaluation for Tier 3 symmetry check",
+        "optimization": "Always apply free deterministic stripping (Tier 1-3); run paired framing/permutation checks ONLY on Tier 3 or user-pushed theses"
+      },
+      "integration": ["Wraps MECH-002, MECH-005, MECH-006", "Logs flip-rates to evaluation suite"],
+      "vesper_applicability": "Stops VESPER from agreeing with a user's losing bag-hold ('should I average down?'), chasing flashy analyst price targets, or preferring whichever scenario appears first in context."
+    },
+    {
+      "id": "MECH-009",
+      "name": "Adaptive Reasoning Depth & Compute-Budget Controller",
+      "category": "adaptive_computation",
+      "priority": "essential",
+      "source_ids": ["SRC-001", "SRC-019", "SRC-020", "SRC-024b"],
+      "formal_concept": "Route every task to the minimal sufficient reasoning tier T in {0, 1, 2, 3} using a deterministic Risk-Reversibility-Uncertainty policy function, enforcing hard token/step/latency budgets and escalating or abstaining when marginal compute yields low expected Value of Information (VoI).",
+      "algorithm": [
+        "1. Score task on 4 observable features BEFORE calling any heavy LLM: capital_at_risk_pct (C), irreversibility (R in [0,1]), estimated_ambiguity/novelty (U in [0,1]), and time_criticality (L).",
+        "2. Apply hard tier mapping: Tier 0 (pure deterministic/Skill cache: arithmetic, lookup, balance check — 0 reasoning tokens); Tier 1 (single-pass LLM + L1/L2 schema check — e.g., simple summary/classification, C=0); Tier 2 (ReAct + competing H0 + L1/L2/L3 verify + optional K=3 SC — analysis/draft trade thesis); Tier 3 (full structural debiasing + K=5 SC/SE + heterogeneous L3 critic + premortem + ADR + optional human approval — live capital > threshold or irreversible action).",
+        "3. Dynamic Escalation: If Tier 1/2 yields high SE, data conflict, or L1/L2 warning, promote +1 tier within total budget.",
+        "4. Early Exit & Overthinking Brake: Stop when L1/L2 invariants decisively reject candidate (fail-fast) or consecutive rounds yield zero new evidence/belief shift. Enforce hard abstain when Tier 3 hits budget cap without passing verification."
+      ],
+      "inputs": {
+        "task_metadata": "object (C, R, U, L, skill_match)",
+        "budget_ledger": "object (remaining tokens, wall_clock_ms, api_cost_usd)"
+      },
+      "outputs": {
+        "assigned_tier": "integer (0..3)",
+        "enabled_mechanisms": "array (MECH IDs)",
+        "caps": "object (max_tokens, max_tool_steps, max_samples_K, allow_live_action)"
+      },
+      "state": "per-request budget ledger + telemetry counters for offline policy tuning",
+      "preconditions": ["Clear capital/reversibility thresholds configured by system owner"],
+      "dependencies": [],
+      "strengths": ["Eliminates ~2000% overthinking waste on simple queries (SRC-020)", "Captures >4x test-time compute efficiency vs flat strategies (SRC-019)", "Protects tail latency for market alerts"],
+      "limitations": ["Misclassified 'looks simple, hides tail risk' tasks can under-reason if feature estimator misses latent coupling", "Fixed thresholds need periodic recalibration"],
+      "failure_modes": ["Under-tiering disguised high-impact command (mitigate: hard-code write/trade endpoints to force Tier >= 3)", "Escalation storm under noisy market spike (mitigate: rate-limit + fail-safe to HOLD/ABSTAIN)"],
+      "computational_cost": {
+        "latency_profile": "<10ms deterministic router",
+        "token_overhead": "0 tokens (net negative: cuts average spend 50%-85% vs flat heavy pipeline)",
+        "optimization": "Override rule: ANY tool with live capital side-effect forces Tier 3 regardless of classifier score; track VoI per tier in MECH-010 telemetry"
+      },
+      "integration": ["Governs activation and caps for MECH-001 through MECH-008"],
+      "vesper_applicability": "Ensures checking a ticker or calculating a spread costs pennies in milliseconds, while sizing a concentrated volatile position triggers full multi-step independent audit."
+    },
+    {
+      "id": "MECH-010",
+      "name": "Auditable Decision Record (ADR), Falsification & Post-Decision Evaluation",
+      "category": "audit_and_evaluation",
+      "priority": "essential",
+      "source_ids": ["SRC-011", "SRC-023", "SRC-024", "SRC-030", "SRC-032", "SRC-033"],
+      "formal_concept": "Persist an immutable, structured, zero-CoT decision artifact capturing ex-ante epistemic state, evidence provenance, verified assumptions, calibrated odds, explicit pre-registered falsification/invalidation triggers, and asynchronous ex-post resolution separating process quality from outcome quality.",
+      "algorithm": [
+        "1. On completion of Tier >= 1 decision (mandatory for Tier 2/3 & all ABSTAIN/REJECT events on capital proposals), serialize immutable record matching strict ADR schema (NO hidden chain-of-thought text stored).",
+        "2. Attach mandatory fields: decision_id, timestamp_utc, tier, problem_definition, explicit_assumptions[], evidence_bundle_refs[], alternatives_considered[], verification_report, decision_rationale (short structured claim-graph), confidence_and_uncertainty, invalidation_conditions[] (machine-checkable predicate + horizon), expected_outcome_distribution.",
+        "3. Register invalidation_conditions with monitoring daemon (continuous check -> auto-alert or de-risk trigger).",
+        "4. At horizon expiry or trigger firing, append immutable Resolution block (never mutate ex-ante block): observed_outcome (incl. fees/slippage/realized drawdown), Brier score contribution, process_audit_score (graded on t_0 info set only: did process follow invariants & evidence?), outcome_classification in {good_process_good_outcome, good_process_bad_outcome, bad_process_good_outcome_LUCK, bad_process_bad_outcome}.",
+        "5. Feed resolved records back into MECH-007 calibration curve and MECH-009 tier-threshold tuning — never reward lucky rule-breaking."
+      ],
+      "inputs": {
+        "outputs_from_MECH_001_to_009": "object",
+        "resolution_feed": "object (realized prices, actual fills, fees, slippage, trigger events)"
+      },
+      "outputs": {
+        "immutable_adr": "object (append-only JSON record with SHA-256 hash)",
+        "monitor_subscriptions": "array (falsification predicates)",
+        "post_decision_review": "object (brier_score, process_score, luck_skill_quadrant, lessons[])"
+      },
+      "state": "append-only versioned ledger (event-sourced; supersession via pointer, never in-place edit)",
+      "preconditions": ["Strict exclusion filter stripping raw <think>/CoT traces before write", "Unique monotonic IDs + UTC timestamps"],
+      "dependencies": ["MECH-001", "MECH-002", "MECH-004", "MECH-005", "MECH-007"],
+      "strengths": ["Directly obeys CoT-unfaithfulness evidence (SRC-023/024)", "Eliminates resulting bias (SRC-032) and hindsight bias", "Builds proprietary calibration/PRM dataset organically"],
+      "limitations": ["Storage growth if logged verbatim on Tier 0 pings", "Grading process quality reliably still needs periodic human spot-audits"],
+      "failure_modes": ["Mutable records overwritten post-loss (hindsight laundering)", "Vague unfalsifiable invalidation triggers ('if fundamentals worsen')", "Missing ABSTAIN/no-trade tracking (survivorship bias in evaluation)"],
+      "computational_cost": {
+        "latency_profile": "<20ms serialization & write",
+        "token_overhead": "0 extra tokens (assembles already-structured outputs from upstream mechanisms)",
+        "optimization": "Store references/hashes to large raw API payloads instead of duplicating blobs; exempt Tier 0 ephemeral reads (log aggregate metrics only)"
+      },
+      "integration": ["Sink for all upstream reasoning artifacts", "Feeds VESPER Memory, MECH-007 calibration, Skill promotion pipeline, and Evaluation Suite"],
+      "vesper_applicability": "Serves as VESPER's flight data recorder, compliance audit log, automated stop-thesis trigger registry, and ground-truth calibration flywheel."
+    }
+  ],
+  "rejected_or_deferred_patterns": [
+    {
+      "pattern": "Homogeneous Role-Play Multi-Agent Debate (e.g., Bull vs Bear from same LLM)",
+      "status": "reject",
+      "reason": "Underperforms self-consistency at ~3x token cost, triggers ~2.4x destructive flips at 8B scale, and incentivizes debate hacking/overconfidence or premature conformity (SRC-016, SRC-017, SRC-018)."
+    },
+    {
+      "pattern": "Ungrounded Intrinsic Self-Correction Loops ('Review and fix your own reasoning')",
+      "status": "reject",
+      "reason": "Repeatedly fails to improve reasoning accuracy without external feedback and frequently degrades correct initial answers (SRC-014)."
+    },
+    {
+      "pattern": "Storing or Auditing Hidden Model Chain-of-Thought as Trust Artifact",
+      "status": "reject",
+      "reason": "CoT faithfulness plateaus at 20%-28% and omits >98% of exploited reward hacks in tested environments (SRC-023, SRC-024)."
+    },
+    {
+      "pattern": "Custom Trained Neural Process Reward Model (PRM) in Core v1",
+      "status": "defer",
+      "reason": "High data/compute cost, poor OOD generalization, and MC-labeled PRMs failed to beat maj@8 in Best-of-8 (SRC-012, SRC-013). Revisit only after collecting >=2,000 human/outcome-audited VESPER step traces."
+    },
+    {
+      "pattern": "Live MCTS / LATS Over Real Financial Actions",
+      "status": "reject",
+      "reason": "Live financial execution is irreversible and heavy-tailed; LATS assumes safe rollout/backtracking without a world model (SRC-007). Defer MCTS strictly to offline sandboxed simulation/code skills."
+    },
+    {
+      "pattern": "Full Kelly Sizing From LLM-Generated Probabilities",
+      "status": "reject",
+      "reason": "LLM probability calibration is noisy and regime-fragile; full Kelly causes catastrophic drawdowns under estimation error (SRC-030, SRC-031). Enforce fractional Kelly + hard tail-risk caps."
+    }
+  ]
+}

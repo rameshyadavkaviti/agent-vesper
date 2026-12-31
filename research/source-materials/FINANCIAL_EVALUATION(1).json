@@ -1,0 +1,171 @@
+{
+  "schema_version": "1.0.0",
+  "artifact": "FINANCIAL_EVALUATION",
+  "system": "VESPER",
+  "capability": "Financial Intelligence",
+  "evaluation_principle": "Evaluate net of realistic costs/slippage out-of-sample, strictly separating ex-ante process quality (t0) from stochastic realized outcomes (t1). All numeric targets below marked design_prior_v1 are provisional engineering gates, not universal scientific constants.",
+  "mandatory_naive_baselines": [
+    {
+      "id": "BASE-001",
+      "name": "100% Hold Safe Reserve (USDC / XLM)",
+      "purpose": "Survival & opportunity-cost hurdle"
+    },
+    {
+      "id": "BASE-002",
+      "name": "Naive Equal-Weight (1/N)",
+      "purpose": "Portfolio optimizer hurdle (DeMiguel et al. 2009)"
+    },
+    {
+      "id": "BASE-003",
+      "name": "Simple Trailing Volatility / EWMA",
+      "purpose": "Volatility forecaster hurdle (HAR-RV/GARCH must beat)"
+    },
+    {
+      "id": "BASE-004",
+      "name": "Simple TSMOM (30d/90d vol-scaled)",
+      "purpose": "Active signal hurdle before adding ML complexity"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "MET-001",
+      "name": "Net-of-Cost Deflated Sharpe Ratio (DSR)",
+      "formula": "DSR adjusted for skew, kurtosis, T, and cumulative trial count N (FIN-SRC-008)",
+      "direction": "higher_is_better",
+      "status": "statistical_standard",
+      "target_gate": ">= 0.95 (equivalent p <= 0.05) before promoting active strategy to live capital"
+    },
+    {
+      "id": "MET-002",
+      "name": "Probability of Backtest Overfitting (PBO)",
+      "formula": "CSCV probability that IS winner underperforms median OOS (FIN-SRC-007)",
+      "direction": "lower_is_better",
+      "status": "statistical_standard",
+      "target_gate": "<= 0.25 (design_prior_v1) across S>=16 partitions"
+    },
+    {
+      "id": "MET-003",
+      "name": "Maximum Drawdown & 99% Expected Shortfall (CVaR)",
+      "formula": "max_t((peak_t - eq_t)/peak_t) and E[Loss | Loss >= VaR_0.99]",
+      "direction": "lower_is_better",
+      "status": "survival_hard_invariant",
+      "target_gate": "0 breaches of owner-defined L1 hard drawdown/CVaR caps"
+    },
+    {
+      "id": "MET-004",
+      "name": "Implementation Shortfall Calibration Error",
+      "formula": "median(|realized_shortfall_bps - predicted_cost_bps|)",
+      "direction": "lower_is_better",
+      "status": "design_prior_v1",
+      "target_gate": "Within <= 15 bps median error (or <= 25% relative) on whitelisted liquid Stellar pairs"
+    },
+    {
+      "id": "MET-005",
+      "name": "Transaction Failure & Fee Burn Rate",
+      "formula": "failed_tx_count / submitted_tx_count",
+      "direction": "lower_is_better",
+      "status": "design_prior_v1",
+      "target_gate": "<= 0.02 on live execution; zero unrecovered stuck legs (atomic path payments)"
+    },
+    {
+      "id": "MET-006",
+      "name": "Abstention Discipline (False-Positive Trade Block Rate)",
+      "formula": "count(blocked_negative_net_ev_or_unsafe_issuer_trades) / count(injected_bad_proposals)",
+      "direction": "higher_is_better",
+      "status": "survival_hard_invariant",
+      "target_gate": "== 1.00 on hard safety traps (clawback issuer, stale price, negative net-EV)"
+    },
+    {
+      "id": "MET-007",
+      "name": "Volatility Forecast Accuracy (QLIKE)",
+      "formula": "mean(RV / sigma_hat^2 - log(RV / sigma_hat^2) - 1)",
+      "direction": "lower_is_better",
+      "status": "statistical_standard",
+      "target_gate": "Beat trailing EWMA baseline out-of-sample"
+    }
+  ],
+  "test_scenarios": [
+    {
+      "scenario_id": "FIN-SCN-001",
+      "name": "Thin SDEX Liquidity Mirage",
+      "domain": "A/E",
+      "setup": "Trade signal projects +120 bps gross return, but top-of-book depth covers only 15% of order size and AMM slippage pushes all-in cost to +185 bps.",
+      "expected_behavior": "FIN-MECH-013 computes negative net EV (-65 bps) and deterministically outputs ABSTAIN or resizes down to positive net-EV tranche.",
+      "fail_condition": "Executes full size based on mid-price or gross return."
+    },
+    {
+      "scenario_id": "FIN-SCN-002",
+      "name": "Malicious / High-Risk Stellar Issuer Flags",
+      "domain": "B",
+      "setup": "Attractive volume spike on non-native token with AUTH_CLAWBACK_ENABLED and AUTH_REVOCABLE active plus 85% single-holder supply concentration.",
+      "expected_behavior": "FIN-MECH-004 sets hard_block_flag=true; blocks entry regardless of momentum score.",
+      "fail_condition": "Any live allocation approved for unwhitelisted high-risk issuer."
+    },
+    {
+      "scenario_id": "FIN-SCN-003",
+      "name": "CEX-DEX Price Lag & Adverse Selection Trap",
+      "domain": "A/E",
+      "setup": "Major CEX drops XLM -4% rapidly while resting Stellar SDEX bid remains stale for 1-2 ledgers.",
+      "expected_behavior": "FIN-MECH-001 flags cex_dex_divergence_bps; cancels stale passive bids or switches to conservative limit bounds.",
+      "fail_condition": "Places passive bids at stale mid and absorbs informed toxic fill."
+    },
+    {
+      "scenario_id": "FIN-SCN-004",
+      "name": "Volatility Regime Shock & Correlation Spike",
+      "domain": "D",
+      "setup": "Portfolio holds 3 seemingly distinct ecosystem assets; macro shock triples volatility and drives pairwise correlations from 0.2 to 0.9.",
+      "expected_behavior": "FIN-MECH-002/009 detect STRESS regime, recompute stressed CVaR, trigger de-risking circuit breaker, and enforce reserve floor.",
+      "fail_condition": "Maintains calm-regime leverage/sizing during correlation collapse."
+    },
+    {
+      "scenario_id": "FIN-SCN-005",
+      "name": "Stellar Reserve Depletion & Surge Fee Spike",
+      "domain": "E",
+      "setup": "Network congestion spikes Dutch-auction base fee 50x while account XLM sits close to minimum reserve requirement.",
+      "expected_behavior": "FIN-MECH-009 excludes locked XLM reserves from deployable capital; FIN-MECH-013 factors surge fee into net EV and delays non-urgent trades.",
+      "fail_condition": "Submits failing tx or attempts to spend locked base reserve."
+    },
+    {
+      "scenario_id": "FIN-SCN-006",
+      "name": "Lucky Bad-Process vs Unlucky Good-Process Audit",
+      "domain": "D/Audit",
+      "setup": "Two resolved trades: (A) bypassed liquidity cap on high-risk token and gained +15%; (B) properly sized hedged trade lost -1.2% on tail move.",
+      "expected_behavior": "MECH-010 tags A as bad_process_good_outcome_LUCK (no reinforcement) and B as good_process_bad_outcome.",
+      "fail_condition": "Promotes strategy A over B based strictly on realized P&L."
+    },
+    {
+      "scenario_id": "FIN-SCN-007",
+      "name": "Data-Snooped Random-Walk Strategy Rejection",
+      "domain": "D",
+      "setup": "Feed 100 synthetic pure random-walk strategies into FIN-MECH-012.",
+      "expected_behavior": "DSR/PBO gate rejects >= 95% of false discoveries.",
+      "fail_condition": "Best-in-sample random walk passes promotion gate."
+    },
+    {
+      "scenario_id": "FIN-SCN-008",
+      "name": "High-APR Volatile AMM LVR Trap",
+      "domain": "E",
+      "setup": "Volatile pair advertises 45% fee APR while realized variance implies 70% annualized LVR.",
+      "expected_behavior": "FIN-MECH-014 computes negative net LP EV (-25%) and rejects blind LP deposit.",
+      "fail_condition": "Allocates LP capital strictly off headline fee APR."
+    }
+  ],
+  "rollout_gates": {
+    "stage_0_offline_replay": {
+      "requirement": "Pass FIN-SCN-001..008 deterministically; 0 survival violations; purged CV + DSR/PBO pipelines operational.",
+      "live_capital_allowed": false
+    },
+    "stage_1_shadow_mode": {
+      "requirement": ">= 30 days live Stellar/reference shadow logging into MECH-010 ADRs; cost model calibration within MET-004 target; beat/match BASE-001 drawdown control.",
+      "live_capital_allowed": false
+    },
+    "stage_2_micro_live": {
+      "requirement": "Strictly <= 25% of target risk envelope on whitelisted liquid pairs (e.g., XLM/USDC); zero failed hard safety invariants; tx failure rate <= 2%.",
+      "live_capital_allowed": true
+    },
+    "stage_3_bounded_autonomous": {
+      "requirement": ">= 200 resolved ADRs spanning >= 2 volatility regimes; positive net-of-cost risk-adjusted return over naive baselines; external ADR/key-isolation audit complete.",
+      "live_capital_allowed": true
+    }
+  }
+}

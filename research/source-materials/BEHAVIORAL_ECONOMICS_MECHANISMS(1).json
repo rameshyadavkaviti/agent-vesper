@@ -1,0 +1,198 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "domain": "Cryptocurrency Behavioral Economics",
+  "mechanisms": [
+    {
+      "mechanism_id": "BEC-001",
+      "name": "Disposition Effect & Reference-Dependent Realization",
+      "theoretical_foundation": "Prospect Theory (Kahneman & Tversky, 1979) — S-shaped value function concave in gains, convex in losses, with reference-point dependence.",
+      "source_refs": [
+        "BE-01",
+        "BE-02"
+      ],
+      "decision_process": "Investors anchor to purchase price (reference point), realize gains prematurely to lock in positive utility, and hold losing positions hoping to break even.",
+      "observable_indicators": [
+        "Asymmetric realized-gain vs. realized-loss ratios (PGR vs. PLR)",
+        "Elevated selling volume on recovery toward prior cycle highs / cost basis",
+        "Longer holding durations for underwater positions vs. winning positions"
+      ],
+      "required_data": [
+        "Account-level exchange trade fills (where available)",
+        "Timestamped order-book price/volume series",
+        "Cost-basis proxies (clearly flagged as non-definitive if on-chain)"
+      ],
+      "detection_method": "Hazard/duration ratio comparing Proportion of Gains Realized (PGR) to Proportion of Losses Realized (PLR) across rolling market regimes.",
+      "expected_consequences": [
+        "Slowed price adjustment to negative news",
+        "Resistance walls near historical aggregate entry prices",
+        "Reduced realized investor returns"
+      ],
+      "alternative_explanations": [
+        "Tax-loss harvesting incentives",
+        "Portfolio rebalancing rules",
+        "Rational belief in mean reversion"
+      ],
+      "limitations": [
+        "On-chain UTXO/transfer age proxies cannot reliably distinguish real trades from internal wallet moves or custody reshuffles"
+      ],
+      "empirical_validation": "Confirmed in Mt. Gox 2011–2013 BTC trade data (BE-01) and broader BTC studies intensified from 2017 onward (BE-02)."
+    },
+    {
+      "mechanism_id": "BEC-002",
+      "name": "Prospect Theory Probability Weighting & Lottery Preference",
+      "theoretical_foundation": "Cumulative Prospect Theory probability weighting (Tversky & Kahneman, 1992) — overweighting low-probability extreme outcomes.",
+      "source_refs": [
+        "BE-03",
+        "BE-04",
+        "BE-05"
+      ],
+      "decision_process": "Investors systematically over-value speculative coins offering small chances of massive upside payoffs, treating tail-skewed tokens like lottery tickets.",
+      "observable_indicators": [
+        "High Prospect Theory Value (PTV) driven by the probability-weighting term",
+        "High maximum prior-month daily return (MAX) and positive return skewness",
+        "Concentrated retail inflows into small-cap, illiquid, high-volatility tokens"
+      ],
+      "required_data": [
+        "Daily cross-sectional OHLCV returns",
+        "Market capitalization and liquidity depth",
+        "Distribution of historical tail returns"
+      ],
+      "detection_method": "Univariate/bivariate portfolio sorting, quantile regression of future returns on PTV/MAX, and Fama-MacBeth cross-sectional regressions controlling for size and liquidity.",
+      "expected_consequences": [
+        "Cross-sectional mispricing strongest in small, illiquid coins",
+        "Persistent high-MAX weekly return spread (3.03% raw / 1.99% alpha in 2014–2020 sample)"
+      ],
+      "alternative_explanations": [
+        "Unmeasured liquidity risk or crash-risk premia",
+        "Momentum and survivorship bias in delisted small-cap coins"
+      ],
+      "limitations": [
+        "Equity MAX effect is typically negative whereas 2014–2020 crypto MAX study found a positive effect; regime stability requires continuous out-of-sample testing"
+      ],
+      "empirical_validation": "1,629-coin PTV quantile study (BE-03) and 2014–2020 MAX portfolio test (BE-04)."
+    },
+    {
+      "mechanism_id": "BEC-003",
+      "name": "Trend-Following Herding Under Return Dispersion Compression",
+      "theoretical_foundation": "Herding behavior and return dispersion models (CSAD/CSSD).",
+      "source_refs": [
+        "BE-01"
+      ],
+      "decision_process": "Under high uncertainty and rapid price moves, investors imitate aggregate market direction rather than relying on private fundamental valuation.",
+      "observable_indicators": [
+        "Non-linear compression of Cross-Sectional Absolute Deviation (CSAD) during large market moves",
+        "Rising synchronization of returns during strong up- or down-trends"
+      ],
+      "required_data": [
+        "Cross-sectional intraday/daily asset returns",
+        "Market-index return benchmark"
+      ],
+      "detection_method": "Quadratic CSAD regression testing negative statistically significant coefficient on squared market return across bullish vs. bearish sub-regimes.",
+      "expected_consequences": [
+        "Amplified bubble formation in rallies",
+        "Synchronized panic drawdowns in selloffs"
+      ],
+      "alternative_explanations": [
+        "Common macroeconomic factor shocks (spurious herding)",
+        "Shared collateral/stablecoin liquidation mechanics"
+      ],
+      "limitations": [
+        "CSAD cannot separate intentional human imitation from index/ETF baskets or automated cross-pair arbitrage bots"
+      ],
+      "empirical_validation": "Confirmed in bullish and bearish BTC periods (BE-01)."
+    },
+    {
+      "mechanism_id": "BEC-004",
+      "name": "Overconfidence-Driven Excessive Trading",
+      "theoretical_foundation": "Dynamic overconfidence and self-attribution bias (Gervais & Odean, 2001).",
+      "source_refs": [
+        "BE-08"
+      ],
+      "decision_process": "Prior investment gains inflate investors' perceived skill, inducing higher trading frequency, larger bets, and lower risk aversion.",
+      "observable_indicators": [
+        "Statistically significant positive response of future trading volume to past positive returns",
+        "Rising turnover velocity following extended rallies"
+      ],
+      "required_data": [
+        "Timestamped market returns and exchange trading volume",
+        "Fee-adjusted turnover metrics"
+      ],
+      "detection_method": "Vector Autoregression (VAR), Granger-causality tests, and Impulse Response Functions (IRF) on returns vs. volume.",
+      "expected_consequences": [
+        "Elevated transaction costs and fee drag",
+        "Over-allocation prior to cycle reversals"
+      ],
+      "alternative_explanations": [
+        "Arrival of genuinely informative news generating both higher returns and rational volume",
+        "Wash trading on unregulated venues"
+      ],
+      "limitations": [
+        "Aggregate volume cannot separate overconfident retail churn from legitimate institutional hedging or market-making"
+      ],
+      "empirical_validation": "VAR/Granger-causality tests over 2016–2019 cryptocurrency market data (BE-08)."
+    },
+    {
+      "mechanism_id": "BEC-005",
+      "name": "Bifurcated Retail vs. Institutional Attention Dynamics",
+      "theoretical_foundation": "Limited attention theory and investor sophistication heterogeneity.",
+      "source_refs": [
+        "BE-06",
+        "BE-07",
+        "BE-11"
+      ],
+      "decision_process": "Retail attention reacts quickly to price salience and predicts momentum/speculation, whereas institutional attention emphasizes risk management, liquidity, and regulated vehicles.",
+      "observable_indicators": [
+        "Divergence between retail search/social attention proxies and institutional research/ETF flow proxies",
+        "Changes in market liquidity depth and idiosyncratic volatility"
+      ],
+      "required_data": [
+        "Retail search/social attention indices",
+        "Institutional attention/product flow proxies (ETFs/ETPs, survey data)",
+        "Liquidity and idiosyncratic volatility measures"
+      ],
+      "detection_method": "Separate regression of liquidity and idiosyncratic risk on retail vs. institutional attention proxies across stable, rising, and stress regimes.",
+      "expected_consequences": [
+        "Institutional attention improves liquidity and moderates idiosyncratic risk in stable/rising regimes",
+        "Retail attention spikes amplify short-term momentum"
+      ],
+      "alternative_explanations": [
+        "Macroeconomic liquidity expansion simultaneously lifting ETF inflows and search activity"
+      ],
+      "limitations": [
+        "Public attention proxies only capture a fraction of institutional decision processes"
+      ],
+      "empirical_validation": "BE-06 (momentum/attention), BE-07 (retail vs. institutional attention), and BE-11 (2026 survey, N=351)."
+    },
+    {
+      "mechanism_id": "BEC-006",
+      "name": "Perpetual Futures Liquidation Cascade & Liquidity Evaporation",
+      "theoretical_foundation": "Leverage cycles, forced fire-sales, and microstructure liquidity withdrawal.",
+      "source_refs": [
+        "BE-09",
+        "BE-10"
+      ],
+      "decision_process": "Excessive leveraged long/short positioning triggers automated margin liquidations during sharp moves; market makers withdraw quotes, widening spreads dramatically and accelerating losses.",
+      "observable_indicators": [
+        "Simultaneous multi-asset inside bid-ask spread widening of 1–2 orders of magnitude",
+        "Spiking perpetual futures liquidation volume and funding-rate dislocation"
+      ],
+      "required_data": [
+        "High-frequency (minute/tick) order-book top-of-book spreads",
+        "Perpetual futures funding rates, open interest, and liquidation feeds"
+      ],
+      "detection_method": "Rolling median inside-spread anomaly tracking across stress windows centered on cascade events.",
+      "expected_consequences": [
+        "Two-regime liquidity recovery",
+        "Spot-futures basis dislocation and forced wealth transfers"
+      ],
+      "alternative_explanations": [
+        "Venue-specific API outages or matching-engine latency spikes"
+      ],
+      "limitations": [
+        "Single-venue DEX order-book dynamics (e.g., Hyperliquid) may differ from opaque centralized exchange liquidation engines"
+      ],
+      "empirical_validation": "Hyperliquid October 10, 2025 cascade study across 92-day window (BE-09)."
+    }
+  ]
+}

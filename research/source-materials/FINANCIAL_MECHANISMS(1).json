@@ -1,0 +1,818 @@
+{
+  "schema_version": "1.0.0",
+  "artifact": "FINANCIAL_MECHANISMS",
+  "system": "VESPER",
+  "capability": "Financial Intelligence",
+  "primary_objective": "Survival, operational continuity, and sustainable risk-adjusted capital growth",
+  "reasoning_baseline_interface": {
+    "reused_mechanisms": [
+      "MECH-001",
+      "MECH-004",
+      "MECH-005",
+      "MECH-007",
+      "MECH-008",
+      "MECH-009",
+      "MECH-010"
+    ],
+    "inherited_corrections": [
+      "Conformal abstention (MECH-SUP-002) is rolling-window soft screen only due to financial non-exchangeability.",
+      "Homogeneous role-play debate (TradingAgents style) is rejected.",
+      "Full Kelly sizing is rejected; enforce fractional Kelly capped by CVaR and liquidity limits.",
+      "Factored CoVe (MECH-SUP-001) restricted to factual/provenance checks; deterministic Python kernel authoritative for math/risk."
+    ]
+  },
+  "mechanisms": [
+    {
+      "id": "FIN-MECH-001",
+      "domain": "A. Market Analysis",
+      "name": "Dual-Venue Order-Book & AMM Liquidity Snapshot",
+      "priority": "essential",
+      "epistemic_status": "established_evidence_and_protocol_spec",
+      "source_ids": [
+        "FIN-SRC-003",
+        "FIN-SRC-010",
+        "FIN-SRC-013",
+        "FIN-SRC-036",
+        "FIN-SRC-039"
+      ],
+      "definition": "Unified real-time microstructure estimator computing effective spread, executable depth curves, Order Flow Imbalance (OFI), and Kyle's lambda across both Stellar SDEX CLOB and CAP-38 AMM pools.",
+      "formula": "OFI_t = e_bid_t - e_ask_t; delta_P_t = lambda * OFI_t + eps_t; AMM_out = (y * (1 - phi) * dx) / (x + (1 - phi) * dx)",
+      "inputs": [
+        "sdex_l2_orderbook",
+        "amm_pool_reserves",
+        "recent_ledger_trades",
+        "external_cex_reference_mid"
+      ],
+      "outputs": [
+        "mid_price",
+        "effective_spread_bps",
+        "depth_curve_by_size",
+        "ofi_score",
+        "kyle_lambda",
+        "cex_dex_divergence_bps"
+      ],
+      "state": "rolling ledger-indexed ring buffer",
+      "data_frequency": "per ledger (~5s) on Stellar; 1s-60s on external reference feeds",
+      "assumptions": [
+        "Exact on-chain maker/taker side labels available",
+        "Synchronized UTC ledger close timestamps"
+      ],
+      "algorithm": [
+        "1. Fetch SDEX L2 bids/asks and CAP-38 pool reserves (x, y, fee=30 bps).",
+        "2. Construct combined marginal execution price curve across CLOB + AMM venues for target sizes.",
+        "3. Compute OFI over rolling ledger window and update OLS/EWMA Kyle's lambda.",
+        "4. Cross-check synthetic mid against independent CEX/oracle reference; flag divergence > threshold."
+      ],
+      "validation": "Compare predicted marginal execution price against simulated Horizon path payment quote and realized fills.",
+      "limitations": [
+        "Thin SDEX books exhibit jump discontinuities",
+        "Spoofed/rapidly cancelled resting orders distort naive top-of-book depth"
+      ],
+      "failure_modes": [
+        "Stale Horizon/RPC node",
+        "Isolated SDEX print mistaken for global fair value"
+      ],
+      "compute_cost": "Low (<20ms deterministic Python; Horizon/RPC read bandwidth)",
+      "dependencies": [
+        "MECH-004"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Feeds FIN-MECH-002, FIN-MECH-007, FIN-MECH-013, FIN-MECH-014"
+      ]
+    },
+    {
+      "id": "FIN-MECH-002",
+      "domain": "A. Market Analysis",
+      "name": "Parsimonious Realized Volatility & Regime Detector",
+      "priority": "essential",
+      "epistemic_status": "established_evidence",
+      "source_ids": [
+        "FIN-SRC-001",
+        "FIN-SRC-005",
+        "FIN-SRC-023",
+        "FIN-SRC-024",
+        "FIN-SRC-033",
+        "FIN-SRC-034"
+      ],
+      "definition": "Multi-horizon volatility forecaster (HAR-RV + GARCH/EWMA fallback) paired with CUSUM structural-break detection and 2-state Markov regime classification (CALM vs STRESS/HIGH_VOL).",
+      "formula": "RV_{t+1} = b0 + b_d * RV_d + b_w * RV_w + b_m * RV_m; S_t+ = max(0, S_{t-1}+ + r_t - k)",
+      "inputs": [
+        "volume_or_dollar_bars",
+        "log_returns",
+        "effective_spread_series"
+      ],
+      "outputs": [
+        "sigma_forecast_1h_1d_7d",
+        "regime_state",
+        "regime_stress_prob",
+        "cusum_break_flag"
+      ],
+      "state": "persisted rolling variance state and CUSUM accumulators",
+      "data_frequency": "hourly/daily + event-driven dollar bars",
+      "assumptions": [
+        "Volatility clustering holds across regimes",
+        "Minimum burn-in window available"
+      ],
+      "algorithm": [
+        "1. Aggregate trades into volume/dollar bars to reduce heteroskedasticity.",
+        "2. Compute HAR-RV forecast across daily, weekly, monthly lags (fallback to EWMA when history is short).",
+        "3. Run symmetric CUSUM filter to flag structural level/vol breaks.",
+        "4. Output regime probability and feed volatility multiplier to MECH-007 and Domain D sizing."
+      ],
+      "validation": "QLIKE loss and MSE out-of-sample against realized variance; Kupiec/Christoffersen backtests.",
+      "limitations": [
+        "Sudden exogenous shocks jump before lagged RV updates",
+        "Short crypto histories destabilize complex GARCH MLE"
+      ],
+      "failure_modes": [
+        "Under-predicting jump risk after prolonged low-vol calm"
+      ],
+      "compute_cost": "Very low (<10ms)",
+      "dependencies": [
+        "FIN-MECH-001"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Feeds FIN-MECH-007, FIN-MECH-008, FIN-MECH-010, MECH-007"
+      ]
+    },
+    {
+      "id": "FIN-MECH-003",
+      "domain": "A. Market Analysis",
+      "name": "Explosive Bubble & Flow-Toxicity Monitor (GSADF + On-Chain VPIN)",
+      "priority": "useful",
+      "epistemic_status": "empirical_estimate",
+      "source_ids": [
+        "FIN-SRC-012",
+        "FIN-SRC-035"
+      ],
+      "definition": "Secondary warning screen combining right-tailed recursive ADF tests (GSADF/BSADF) for speculative exuberance and exact-side volume-bucket VPIN for toxic order flow.",
+      "formula": "VPIN = (1/n) * sum_{tau=1..n} |V_tau^B - V_tau^S| / V",
+      "inputs": [
+        "exact_side_onchain_trades",
+        "log_price_series"
+      ],
+      "outputs": [
+        "vpin_percentile",
+        "bsadf_stat",
+        "bubble_exuberance_flag",
+        "toxicity_warning_flag"
+      ],
+      "state": "volume-bucket rolling buffer",
+      "data_frequency": "event-driven volume buckets + hourly price series",
+      "assumptions": [
+        "Sufficient trading volume to fill buckets regularly"
+      ],
+      "algorithm": [
+        "1. Bucket on-chain trades by fixed quote volume V using exact maker/taker side.",
+        "2. Compute rolling VPIN percentile relative to trailing 30-day window.",
+        "3. Run rolling BSADF test to detect explosive price acceleration.",
+        "4. Emit warning flag to widen slippage buffers or pause passive LP/limit quotes."
+      ],
+      "validation": "Incremental predictive power over raw realized volatility and spread for subsequent spread blowouts/drawdowns.",
+      "limitations": [
+        "Sensitivity to bucket size V",
+        "Detects exuberance rather than exact peak timing"
+      ],
+      "failure_modes": [
+        "False alarms during genuine benign liquidity inflows"
+      ],
+      "compute_cost": "Low-to-medium",
+      "dependencies": [
+        "FIN-MECH-001"
+      ],
+      "stellar_applicability": "ADAPTED",
+      "interactions": [
+        "Advisory warning input to FIN-MECH-014 and MECH-002"
+      ]
+    },
+    {
+      "id": "FIN-MECH-004",
+      "domain": "B. Fundamental Analysis",
+      "name": "Stellar Asset & Issuer Safety Gate",
+      "priority": "essential",
+      "epistemic_status": "protocol_spec_and_engineering_rule",
+      "source_ids": [
+        "FIN-SRC-039",
+        "FIN-SRC-040"
+      ],
+      "definition": "Deterministic on-chain due-diligence filter inspecting issuer authorization flags, mint/burn key control, holder concentration, and reserve transparency before any non-native Stellar asset is eligible for trading.",
+      "formula": "eligible = (clawback_approved & revocable_approved & concentration_ok & reserve_tier_ok)",
+      "inputs": [
+        "asset_code_issuer",
+        "stellar_account_flags",
+        "signers_and_weights",
+        "top_holder_distribution",
+        "anchor_metadata"
+      ],
+      "outputs": [
+        "issuer_safety_tier",
+        "hard_block_flag",
+        "risk_reasons[]"
+      ],
+      "state": "cached per asset with event-driven flag-change invalidation",
+      "data_frequency": "on onboarding + per-change event + daily re-check",
+      "assumptions": [
+        "Accurate Horizon/RPC account state"
+      ],
+      "algorithm": [
+        "1. Inspect AUTH_REQUIRED, AUTH_REVOCABLE, AUTH_CLAWBACK_ENABLED flags.",
+        "2. Check master key weight and multi-sig thresholds for arbitrary minting risk.",
+        "3. Compute top-10 holder share and active organic trustlines/payments.",
+        "4. Hard-block unapproved high-risk issuers from live capital deployment."
+      ],
+      "validation": "Historical replay against known rug-pull/freeze/depeg events.",
+      "limitations": [
+        "Cannot detect off-chain reserve fraud before disclosure"
+      ],
+      "failure_modes": [
+        "Issuer mutating authority flags between audit intervals"
+      ],
+      "compute_cost": "Very low (cached RPC reads)",
+      "dependencies": [
+        "MECH-004"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Hard precondition gate for Domain D & E"
+      ]
+    },
+    {
+      "id": "FIN-MECH-005",
+      "domain": "B. Fundamental Analysis",
+      "name": "Crypto Tokenomics & On-Chain Adoption Scoring",
+      "priority": "useful",
+      "epistemic_status": "theoretical_and_empirical_estimate",
+      "source_ids": [
+        "FIN-SRC-009",
+        "FIN-SRC-022",
+        "FIN-SRC-040"
+      ],
+      "definition": "Fundamental health score tracking net issuance/dilution, active non-wash account growth, settlement utility volume, and speculative sentiment proxies rather than inapplicable equity P/E ratios.",
+      "formula": "dilution_rate = (supply_t - supply_{t-k}) / supply_{t-k}",
+      "inputs": [
+        "circulating_supply_series",
+        "active_unique_accounts",
+        "payment_volume_ex_wash",
+        "sentiment_count_proxy"
+      ],
+      "outputs": [
+        "adoption_trend_zscore",
+        "dilution_risk_flag",
+        "sentiment_overheating_flag"
+      ],
+      "state": "daily asset metric store",
+      "data_frequency": "daily",
+      "assumptions": [
+        "Basic wash-trade heuristic filters self-loops"
+      ],
+      "algorithm": [
+        "1. Compute net supply inflation/dilution rate.",
+        "2. Measure 30d/90d growth in unique active accounts and organic payment volume.",
+        "3. Compute low-cost sentiment/volume overheating z-score (MECH-SUP-003 compliant).",
+        "4. Flag high-dilution + high-sentiment assets as vulnerable to mean-reverting selloffs."
+      ],
+      "validation": "Out-of-sample cross-sectional rank correlation against risk-adjusted forward returns.",
+      "limitations": [
+        "Wash trading masks true organic adoption",
+        "Short history limits statistical significance"
+      ],
+      "failure_modes": [
+        "Sybil wallet creation inflating active address counts"
+      ],
+      "compute_cost": "Low",
+      "dependencies": [
+        "FIN-MECH-004"
+      ],
+      "stellar_applicability": "ADAPTED",
+      "interactions": [
+        "Feeds MECH-002 hypothesis ranking"
+      ]
+    },
+    {
+      "id": "FIN-MECH-006",
+      "domain": "C. Technical Analysis",
+      "name": "Volatility-Scaled Time-Series Momentum (TSMOM)",
+      "priority": "essential",
+      "epistemic_status": "established_evidence",
+      "source_ids": [
+        "FIN-SRC-018",
+        "FIN-SRC-019",
+        "FIN-SRC-022"
+      ],
+      "definition": "Empirically validated trend-following signal taking the volatility-normalized sign/magnitude of trailing excess returns across multiple non-collinear horizons, explicitly excluding unvalidated subjective chart patterns.",
+      "formula": "signal_t = clip((r_{t-L,t} / sigma_{t,L}), -cap, +cap) * trend_liquidity_filter",
+      "inputs": [
+        "reference_price_series",
+        "sigma_forecast",
+        "volume_liquidity_metrics"
+      ],
+      "outputs": [
+        "tsmom_signal",
+        "horizon_agreement_score",
+        "reversal_risk_flag"
+      ],
+      "state": "daily/4h signal table",
+      "data_frequency": "4h to daily",
+      "assumptions": [
+        "Liquid tradable reference price",
+        "Transaction costs modeled explicitly"
+      ],
+      "algorithm": [
+        "1. Compute trailing excess returns across 7d, 30d, 90d horizons.",
+        "2. Scale each by ex-ante volatility from FIN-MECH-002.",
+        "3. Require volume/depth confirmation to reject thin-book wicks.",
+        "4. Pass bounded signal to Domain D sizing; never trade standalone without cost check."
+      ],
+      "validation": "Walk-forward purged CV net of costs with DSR and PBO checks (FIN-MECH-012).",
+      "limitations": [
+        "Sharp momentum crashes during V-shaped regime reversals",
+        "High turnover drags net returns on short lookbacks"
+      ],
+      "failure_modes": [
+        "Whipsaw losses in sideways choppy regimes"
+      ],
+      "compute_cost": "Very low",
+      "dependencies": [
+        "FIN-MECH-001",
+        "FIN-MECH-002"
+      ],
+      "stellar_applicability": "ADAPTED",
+      "interactions": [
+        "Candidate alpha input to Domain D portfolio construction"
+      ]
+    },
+    {
+      "id": "FIN-MECH-007",
+      "domain": "C. Technical Analysis",
+      "name": "Volatility Compression & Liquidity-Confirmed Breakout Filter",
+      "priority": "useful",
+      "epistemic_status": "empirical_estimate",
+      "source_ids": [
+        "FIN-SRC-020",
+        "FIN-SRC-021",
+        "FIN-SRC-023",
+        "FIN-SRC-024"
+      ],
+      "definition": "Detects low-volatility compression states that historically precede elevated breakout magnitude, requiring independent volume/depth expansion to reduce false-breakout traps.",
+      "formula": "vol_ratio = RV_short / RV_long; breakout = (|r_t| > k * sigma_t) & (vol_t > m * median_vol)",
+      "inputs": [
+        "sigma_forecast",
+        "realized_vol_short_long",
+        "bar_volume",
+        "spread_bps"
+      ],
+      "outputs": [
+        "compression_percentile",
+        "confirmed_breakout_dir",
+        "false_breakout_risk"
+      ],
+      "state": "rolling feature window",
+      "data_frequency": "hourly to daily",
+      "assumptions": [
+        "Non-manipulated volume/depth feed"
+      ],
+      "algorithm": [
+        "1. Compute short/long realized volatility ratio.",
+        "2. Flag compression when ratio falls below historical lower quantile.",
+        "3. Require simultaneous price expansion, volume surge, and stable spread to confirm breakout."
+      ],
+      "validation": "Conditional forward volatility & net-of-cost hit rate vs unconfirmed breakouts.",
+      "limitations": [
+        "Compression signals *magnitude*, not reliable *direction*"
+      ],
+      "failure_modes": [
+        "Stop-hunt wicks on thin Stellar pairs"
+      ],
+      "compute_cost": "Very low",
+      "dependencies": [
+        "FIN-MECH-001",
+        "FIN-MECH-002"
+      ],
+      "stellar_applicability": "ADAPTED",
+      "interactions": [
+        "Modulates stop/invalidation buffers and breakout entry filter"
+      ]
+    },
+    {
+      "id": "FIN-MECH-008",
+      "domain": "D. Portfolio & Risk",
+      "name": "Covariance Shrinkage & Hierarchical Risk Parity (HRP)",
+      "priority": "essential",
+      "epistemic_status": "established_evidence",
+      "source_ids": [
+        "FIN-SRC-001",
+        "FIN-SRC-002",
+        "FIN-SRC-006",
+        "FIN-SRC-025",
+        "FIN-SRC-026",
+        "FIN-SRC-027",
+        "FIN-SRC-028"
+      ],
+      "definition": "Robust multi-asset weighting engine using Ledoit-Wolf shrinkage covariance and HRP clustering/recursive bisection to prevent Markowitz error-maximization and unstable matrix inversions.",
+      "formula": "Sigma_shrunk = (1 - delta) * S + delta * F; d(i,j) = sqrt(0.5 * (1 - rho_{i,j}))",
+      "inputs": [
+        "asset_return_matrix",
+        "eligible_asset_list",
+        "reserve_constraints"
+      ],
+      "outputs": [
+        "hrp_target_weights",
+        "effective_num_assets",
+        "diversification_ratio"
+      ],
+      "state": "recomputed on scheduled rebalance or regime-shift trigger",
+      "data_frequency": "daily/weekly or event-driven on regime break",
+      "assumptions": [
+        "Returns aligned in UTC",
+        "Zero-variance/stale assets excluded"
+      ],
+      "algorithm": [
+        "1. Estimate shrunk covariance matrix (Ledoit-Wolf).",
+        "2. Convert correlation to distance matrix and run hierarchical clustering.",
+        "3. Quasi-diagonalize covariance and allocate weights via recursive bisection by inverse cluster variance.",
+        "4. Compare OOS risk-adjusted performance against naive 1/N baseline."
+      ],
+      "validation": "Rolling walk-forward out-of-sample variance, max drawdown, and turnover vs 1/N and Markowitz.",
+      "limitations": [
+        "Tree structure can jump slightly on small data updates",
+        "Correlations converge toward 1.0 in acute crises"
+      ],
+      "failure_modes": [
+        "Treating two pegged stablecoins or correlated altcoins as independent diversification"
+      ],
+      "compute_cost": "Low (<50ms for typical asset counts)",
+      "dependencies": [
+        "FIN-MECH-002",
+        "FIN-MECH-004"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Feeds target weights to FIN-MECH-009 and FIN-MECH-010"
+      ]
+    },
+    {
+      "id": "FIN-MECH-009",
+      "domain": "D. Portfolio & Risk",
+      "name": "Coherent Tail-Risk Engine (CVaR / Expected Shortfall & Drawdown Circuit Breakers)",
+      "priority": "essential",
+      "epistemic_status": "established_evidence",
+      "source_ids": [
+        "FIN-SRC-005",
+        "FIN-SRC-006",
+        "FIN-SRC-029"
+      ],
+      "definition": "Deterministic L1 portfolio survival kernel computing VaR, Expected Shortfall (CVaR), stress-correlation scenarios, XLM base-reserve locks, and hard drawdown circuit breakers that cannot be overridden by LLM text.",
+      "formula": "ES_alpha = E[L | L >= VaR_alpha]; deployable_cap = balance - xlm_reserves - emergency_buffer",
+      "inputs": [
+        "portfolio_positions",
+        "return_scenarios",
+        "sigma_forecast",
+        "account_reserves",
+        "peak_equity"
+      ],
+      "outputs": [
+        "var_95_99",
+        "cvar_95_99",
+        "current_drawdown_pct",
+        "circuit_breaker_state",
+        "hard_exposure_caps"
+      ],
+      "state": "persistent high-watermark equity and drawdown state machine",
+      "data_frequency": "real-time pre-trade + continuous periodic check",
+      "assumptions": [
+        "Stress scenarios include fat-tailed historical crashes (e.g., 2x-3x vol shock)"
+      ],
+      "algorithm": [
+        "1. Compute deployable equity excluding locked XLM reserves.",
+        "2. Evaluate portfolio 95%/99% Expected Shortfall under empirical + stressed correlation matrices.",
+        "3. Check current drawdown against tiered circuit breakers (Warn -> Half-Risk -> Halt/Cash).",
+        "4. Hard-reject any proposed trade breaching single-asset, issuer, or CVaR caps."
+      ],
+      "validation": "Historical crisis replay (COVID crash, LUNA/FTX crypto shocks, flash crashes) + zero violation unit tests.",
+      "limitations": [
+        "Historical tail quantiles can understate unprecedented black-swan losses"
+      ],
+      "failure_modes": [
+        "Ignoring hidden correlation between collateral/stablecoin and trading asset"
+      ],
+      "compute_cost": "Very low (<15ms deterministic Python)",
+      "dependencies": [
+        "FIN-MECH-002",
+        "FIN-MECH-008"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Authoritative L1 blocker inside MECH-005"
+      ]
+    },
+    {
+      "id": "FIN-MECH-010",
+      "domain": "D. Portfolio & Risk",
+      "name": "Uncertainty-Aware Fractional Kelly Position Sizer",
+      "priority": "essential",
+      "epistemic_status": "theoretical_and_established_evidence",
+      "source_ids": [
+        "FIN-SRC-001",
+        "FIN-SRC-030",
+        "FIN-SRC-031",
+        "SRC-031"
+      ],
+      "definition": "Computes maximum allowable trade size using fractional Kelly (c <= 0.25) scaled down by Reasoning calibration haircut (MECH-007), then hard-capped by CVaR budget and executable depth.",
+      "formula": "f_final = min(c * f_kelly(mu_net_shrunk, sigma^2) * haircut_cal, f_cvar_cap, f_liquidity_cap, f_max_asset)",
+      "inputs": [
+        "expected_net_return_shrunk",
+        "variance_forecast",
+        "calibration_haircut",
+        "cvar_headroom",
+        "max_depth_fraction"
+      ],
+      "outputs": [
+        "approved_position_size",
+        "binding_constraint_name",
+        "kelly_fraction_used"
+      ],
+      "state": "stateless deterministic function",
+      "data_frequency": "per trade proposal",
+      "assumptions": [
+        "Chopra-Ziemba mean shrinkage applied prior to sizing",
+        "Full Kelly prohibited"
+      ],
+      "algorithm": [
+        "1. Shrink estimated mean return aggressively toward zero based on estimation uncertainty.",
+        "2. Compute raw Kelly fraction and multiply by fractional factor c in [0.10, 0.25] and MECH-007 haircut.",
+        "3. Clamp against CVaR limit, liquidity depth cap, and single-asset limit.",
+        "4. Record which constraint was binding in MECH-010 ADR."
+      ],
+      "validation": "Monte Carlo ruin-probability & drawdown-distribution stress tests under +/- 50% mean error.",
+      "limitations": [
+        "Sensitive to optimistic expected-return inputs if shrinkage is weak"
+      ],
+      "failure_modes": [
+        "Sizing trades off gross returns ignoring fees/slippage"
+      ],
+      "compute_cost": "Very low (<5ms)",
+      "dependencies": [
+        "FIN-MECH-002",
+        "FIN-MECH-009",
+        "FIN-MECH-013",
+        "MECH-007"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Final sizing output to Domain E execution"
+      ]
+    },
+    {
+      "id": "FIN-MECH-011",
+      "domain": "D. Portfolio & Risk",
+      "name": "Fractional Differentiation & Tabular Financial ML Pipeline",
+      "priority": "later",
+      "epistemic_status": "empirical_estimate",
+      "source_ids": [
+        "FIN-SRC-001",
+        "FIN-SRC-041",
+        "FIN-SRC-044"
+      ],
+      "definition": "Offline research & feature-engineering pipeline converting non-stationary price series into memory-preserving stationary features via fractional differentiation (d in (0,1)) for regularized linear/GBDT models.",
+      "formula": "(1 - B)^d X_t = sum_{k=0..inf} (-1)^k * C(d, k) * X_{t-k}",
+      "inputs": [
+        "historical_dollar_bars",
+        "feature_matrix",
+        "triple_barrier_labels"
+      ],
+      "outputs": [
+        "fracdiff_features",
+        "meta_label_prob",
+        "feature_importance_mdi_mda"
+      ],
+      "state": "versioned offline model registry",
+      "data_frequency": "offline retraining (weekly/monthly)",
+      "assumptions": [
+        "Adequate clean historical sample size",
+        "Strict leakage prevention via purged CV"
+      ],
+      "algorithm": [
+        "1. Find minimum d passing ADF stationarity test while maximizing correlation with raw price.",
+        "2. Label events with triple-barrier method (take-profit, stop-loss, vertical time expiry).",
+        "3. Train regularized Ridge/LightGBM meta-labeler inside purged & embargoed k-fold CV.",
+        "4. Require DSR/PBO pass before shadow deployment."
+      ],
+      "validation": "Purged k-fold OOS log-loss/AUC, net-of-cost Sharpe vs naive baseline, feature stability.",
+      "limitations": [
+        "High overfitting risk on short crypto datasets",
+        "Deep nets typically underperform trees on noisy tabular data"
+      ],
+      "failure_modes": [
+        "Lookahead leakage via overlapping labels or unshifted scaling"
+      ],
+      "compute_cost": "Medium (offline training only)",
+      "dependencies": [
+        "FIN-MECH-012"
+      ],
+      "stellar_applicability": "ADAPTED",
+      "interactions": [
+        "Deferred until >= 90d clean Stellar archive exists"
+      ]
+    },
+    {
+      "id": "FIN-MECH-012",
+      "domain": "D. Portfolio & Risk",
+      "name": "Anti-Overfitting Validation Gate (DSR, PBO & Purged CV)",
+      "priority": "essential",
+      "epistemic_status": "established_evidence",
+      "source_ids": [
+        "FIN-SRC-001",
+        "FIN-SRC-007",
+        "FIN-SRC-008",
+        "FIN-SRC-032",
+        "FIN-SRC-043"
+      ],
+      "definition": "Mandatory statistical governance gate blocking any strategy or parameter configuration from promotion unless it passes Deflated Sharpe Ratio (adjusting for skewness, kurtosis, T, and trial count N), Probability of Backtest Overfitting (CSCV), and purged/embargoed CV.",
+      "formula": "DSR = Phi(((SR_hat - SR_0) * sqrt(T - 1)) / sqrt(1 - skew*SR_hat + ((kurt - 1)/4)*SR_hat^2))",
+      "inputs": [
+        "strategy_return_matrix_N_trials",
+        "trial_count_N",
+        "trade_intervals",
+        "transaction_cost_assumptions"
+      ],
+      "outputs": [
+        "dsr_pvalue",
+        "pbo_score",
+        "purged_cv_sharpe",
+        "promotion_verdict"
+      ],
+      "state": "immutable experiment ledger tracking total trials N",
+      "data_frequency": "per strategy candidate evaluation",
+      "assumptions": [
+        "Honest logging of EVERY tested configuration (no hidden trials)"
+      ],
+      "algorithm": [
+        "1. Log candidate configuration to immutable trial counter N.",
+        "2. Evaluate returns strictly net of conservative costs/slippage using purged & embargoed CV.",
+        "3. Compute Deflated Sharpe Ratio using sample skew, kurtosis, T, and cumulative N.",
+        "4. Compute PBO via CSCV matrix partitioning; reject candidates with high PBO or low DSR."
+      ],
+      "validation": "Synthetic null-hypothesis test (pure random walk trials must be rejected >= 95% of time).",
+      "limitations": [
+        "Under-reporting N breaks DSR validity",
+        "Short crypto histories limit statistical power"
+      ],
+      "failure_modes": [
+        "P-hacking via undocumented manual parameter tweaks"
+      ],
+      "compute_cost": "Low-to-medium (offline)",
+      "dependencies": [],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Mandatory promotion gate for FIN-MECH-006, FIN-MECH-007, FIN-MECH-011"
+      ]
+    },
+    {
+      "id": "FIN-MECH-013",
+      "domain": "E. Execution Intelligence",
+      "name": "Pre-Trade Net-EV & Atomic Path Execution Router",
+      "priority": "essential",
+      "epistemic_status": "established_evidence_and_protocol_spec",
+      "source_ids": [
+        "FIN-SRC-002",
+        "FIN-SRC-016",
+        "FIN-SRC-036",
+        "FIN-SRC-039"
+      ],
+      "definition": "Simulates execution across SDEX CLOB, CAP-38 AMM pools, and multi-hop atomic path payments to compute exact all-in cost (spread, pool fee, impact, surge fee) and block negative net-EV trades.",
+      "formula": "EV_net = EV_gross - (half_spread + pool_or_dex_fee + network_fee_xlm + impact_est + slippage_buffer)",
+      "inputs": [
+        "target_order",
+        "depth_curve_by_size",
+        "amm_reserves",
+        "stellar_fee_stats",
+        "expected_gross_return"
+      ],
+      "outputs": [
+        "optimal_route",
+        "estimated_all_in_cost_bps",
+        "net_ev_bps",
+        "min_destination_amount",
+        "execute_or_abstain"
+      ],
+      "state": "stateless pre-trade simulator",
+      "data_frequency": "per trade execution",
+      "assumptions": [
+        "Fresh ledger snapshot within TTL"
+      ],
+      "algorithm": [
+        "1. Query Horizon/RPC path-payment simulation for strictSend/strictReceive.",
+        "2. Compare atomic multi-hop path vs split TWAP/Almgren-Chriss schedule for larger sizes.",
+        "3. Include dynamic Dutch-auction network surge fee estimate.",
+        "4. Compute net EV; if EV_net <= hurdle_rate, abort trade (ABSTAIN)."
+      ],
+      "validation": "Mean absolute error between pre-trade cost estimate and realized fill shortfall.",
+      "limitations": [
+        "Order book can move between ledger simulation and inclusion (~5s)"
+      ],
+      "failure_modes": [
+        "Front-running/stale quotes during rapid market spikes"
+      ],
+      "compute_cost": "Low (<30ms + RPC sim call)",
+      "dependencies": [
+        "FIN-MECH-001",
+        "FIN-MECH-004"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Consumes size from FIN-MECH-010; submits approved atomic tx"
+      ]
+    },
+    {
+      "id": "FIN-MECH-014",
+      "domain": "E. Execution Intelligence",
+      "name": "Adverse-Selection, LVR & Post-Trade Implementation Shortfall Monitor",
+      "priority": "essential",
+      "epistemic_status": "theoretical_and_empirical_estimate",
+      "source_ids": [
+        "FIN-SRC-002",
+        "FIN-SRC-003",
+        "FIN-SRC-011",
+        "FIN-SRC-017",
+        "FIN-SRC-037"
+      ],
+      "definition": "Tracks realized implementation shortfall, post-fill markout (adverse selection), tx failure rates, and AMM Loss-Versus-Rebalancing (LVR) to continuously recalibrate execution cost models.",
+      "formula": "IS = (P_fill - P_decision) * side + fees; LVR_rate approx (sigma^2 / 8) * pool_value",
+      "inputs": [
+        "decision_mid_price",
+        "actual_fill_price",
+        "post_fill_mid_prices_t1_t5_t30",
+        "failed_tx_fees",
+        "amm_lp_sigma"
+      ],
+      "outputs": [
+        "realized_shortfall_bps",
+        "adverse_selection_markout",
+        "estimated_lvr_bps",
+        "tx_failure_rate"
+      ],
+      "state": "append-only execution telemetry ledger linked to MECH-010 ADRs",
+      "data_frequency": "per fill + rolling daily summary",
+      "assumptions": [
+        "Exact decision-time benchmark price logged before submission"
+      ],
+      "algorithm": [
+        "1. Record decision mid-price, quoted path price, and actual on-chain fill price.",
+        "2. Measure post-fill price markout at +1, +5, and +30 ledgers to quantify adverse selection.",
+        "3. Track failed-transaction fee burn and retry counts.",
+        "4. For any AMM LP position, compare earned fees vs modeled LVR (sigma^2 / 8); alert if net LP EV turns negative."
+      ],
+      "validation": "Drift monitor comparing predicted vs actual shortfall across regimes.",
+      "limitations": [
+        "Markout noise increases during high-volatility news events"
+      ],
+      "failure_modes": [
+        "Ignoring failed-tx fees or opportunity cost of unfilled passive limits"
+      ],
+      "compute_cost": "Very low",
+      "dependencies": [
+        "FIN-MECH-001",
+        "FIN-MECH-013",
+        "MECH-010"
+      ],
+      "stellar_applicability": "DIRECT",
+      "interactions": [
+        "Feeds empirical cost calibration back to FIN-MECH-013 and MECH-010"
+      ]
+    }
+  ],
+  "rejected_or_deferred_patterns": [
+    {
+      "pattern": "Unvalidated Subjective Chart-Pattern Automation (Head-and-Shoulders, Elliott Wave, Fibonacci)",
+      "status": "reject",
+      "reason": "Weak conditional predictive evidence and severe data-snooping collapse net of costs (FIN-SRC-004, FIN-SRC-020, FIN-SRC-021)."
+    },
+    {
+      "pattern": "Unregularized Sample Markowitz Mean-Variance Optimization",
+      "status": "reject",
+      "reason": "Severe error maximization on noisy expected returns; consistently outperformed by 1/N and HRP out-of-sample (FIN-SRC-025, FIN-SRC-026, FIN-SRC-031)."
+    },
+    {
+      "pattern": "Full Kelly Sizing",
+      "status": "reject",
+      "reason": "Extreme drawdown variance and ruin risk under estimation error (FIN-SRC-030, SRC-031)."
+    },
+    {
+      "pattern": "Blind High-APR Volatile AMM Liquidity Provision",
+      "status": "reject",
+      "reason": "Ignores systematic LVR adverse-selection losses proportional to sigma^2/8 (FIN-SRC-037)."
+    },
+    {
+      "pattern": "Equity Accounting Ratios (P/E, P/B, DCF) Applied to Pure Utility Tokens",
+      "status": "reject",
+      "reason": "No enforceable cash-flow claim; fails to transfer empirically to crypto assets (FIN-SRC-022, FIN-SRC-040)."
+    },
+    {
+      "pattern": "Deep Learning End-to-End Price Prediction on Short Tabular Crypto Histories",
+      "status": "defer",
+      "reason": "Consistently underperforms regularized linear/GBDT models on low-SNR tabular financial data (FIN-SRC-041, FIN-SRC-044)."
+    }
+  ]
+}

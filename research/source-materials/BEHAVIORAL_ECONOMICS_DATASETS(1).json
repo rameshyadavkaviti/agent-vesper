@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "domain": "Cryptocurrency Behavioral Economics Datasets",
+  "datasets": [
+    {
+      "dataset_id": "BEDS-001",
+      "name": "Mt. Gox Historical Bitcoin Trade-Level Dataset (2011–2013)",
+      "source_ref": "BE-01",
+      "time_coverage": "2011 – 2013",
+      "granularity": "Individual executed trade level",
+      "key_variables": [
+        "timestamp",
+        "price",
+        "volume",
+        "trade_direction",
+        "user_id_proxy"
+      ],
+      "availability": "Historical academic benchmark (used in Haryanto et al. 2020, DOI:10.1007/s40812-019-00130-0)",
+      "limitations": [
+        "Defunct single exchange representing early market era",
+        "Includes wash/bot anomalies and pre-institutional liquidity structure"
+      ]
+    },
+    {
+      "dataset_id": "BEDS-002",
+      "name": "1,629-Cryptocurrency Cross-Sectional Prospect Theory Panel",
+      "source_ref": "BE-03",
+      "time_coverage": "Multi-year covering >95% of crypto market cap through 2023",
+      "granularity": "Daily / weekly cross-sectional panel",
+      "key_variables": [
+        "coin_id",
+        "returns",
+        "market_cap",
+        "liquidity",
+        "PTV_score",
+        "probability_weighting_component"
+      ],
+      "availability": "Derived from public crypto market aggregators (Yadav 2024, DOI:10.1108/RBF-07-2023-0172)",
+      "limitations": [
+        "Delisted coins can induce survivorship bias if historical snapshots are incomplete",
+        "Does not observe individual investor holdings"
+      ]
+    },
+    {
+      "dataset_id": "BEDS-003",
+      "name": "MAX Effect & Weekly Crypto Portfolio Dataset (2014–2020)",
+      "source_ref": "BE-04",
+      "time_coverage": "January 2014 – September 2020",
+      "granularity": "Daily returns aggregated to weekly sorted portfolios",
+      "key_variables": [
+        "daily_max_return",
+        "weekly_portfolio_return",
+        "size",
+        "momentum",
+        "liquidity",
+        "skewness"
+      ],
+      "availability": "Public historical market data methodology (Ozdamar et al. 2021, Financial Innovation)",
+      "limitations": [
+        "Pre-2021 era precedes modern ETF/institutionalization and Hyperliquid/DEX perp dominance"
+      ]
+    },
+    {
+      "dataset_id": "BEDS-004",
+      "name": "Hyperliquid October 10, 2025 Liquidation Cascade Microstructure Dataset",
+      "source_ref": "BE-09",
+      "time_coverage": "September 15, 2025 – December 15, 2025 (92-day window)",
+      "granularity": "Minute-level inside spread and 5-minute rolling median across 5 core assets",
+      "key_variables": [
+        "timestamp_utc",
+        "inside_spread",
+        "asset_id",
+        "cascade_peak_hour"
+      ],
+      "availability": "Academic study reference (Lim 2026, JFDA Vol. 1(2))",
+      "limitations": [
+        "Single dominant decentralized perpetual venue; November selloff acts as confounding event requiring control"
+      ]
+    },
+    {
+      "dataset_id": "BEDS-005",
+      "name": "Coinbase & EY-Parthenon Institutional Investor Digital Assets Survey (2025–2026)",
+      "source_ref": "BE-11",
+      "time_coverage": "January 2025 (N=352) and January 2026 (N=351)",
+      "granularity": "Annual cross-sectional institutional decision-maker survey",
+      "key_variables": [
+        "allocation_intent",
+        "price_expectation_12m",
+        "risk_management_focus",
+        "regulatory_driver_barrier",
+        "vehicle_preference"
+      ],
+      "availability": "Public institutional report (Coinbase & EY-Parthenon)",
+      "limitations": [
+        "Self-reported stated intentions rather than verified executed order flow",
+        "Potential sponsorship/selection bias toward crypto-receptive institutions"
+      ]
+    }
+  ]
+}

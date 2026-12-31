@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "domain": "Cryptocurrency Information Diffusion & Narrative Datasets",
+  "datasets": [
+    {
+      "dataset_id": "IDDS-001",
+      "name": "Multi-Platform Information Diffusion Dataset (Twitter, YouTube, Reddit)",
+      "source_ref": "ID-09",
+      "scale": "Twitter: 5,248,311 activities / 1,216,100 users; YouTube: 296,625 / 146,705 users; Reddit: 645,394 / 184,836 users",
+      "granularity": "Timestamped user-activity records over multi-month windows",
+      "strengths": [
+        "Simultaneously captures three major public platforms",
+        "Documents sparse pairwise interaction structure (>=75% edge weight = 1)"
+      ],
+      "limitations": [
+        "Platform access gaps (e.g., Twitter blocked in China; regional platforms underrepresented)",
+        "General social-media benchmark requiring crypto-domain filtering"
+      ]
+    },
+    {
+      "dataset_id": "IDDS-002",
+      "name": "Bitcoin Whitepaper & Specialized Token Narrative Corpus",
+      "source_ref": "ID-04",
+      "scale": "Multi-token whitepaper texts paired with market factor statistics (volatility, liquidity, drawdown)",
+      "granularity": "Static document embeddings paired with market factor panel",
+      "strengths": [
+        "Directly tests Shiller's narrative economics against market factor structure"
+      ],
+      "limitations": [
+        "Static founding documents miss dynamic live narrative evolution",
+        "Zero-shot BART-MNLI limitations on niche crypto slang"
+      ]
+    },
+    {
+      "dataset_id": "IDDS-003",
+      "name": "Bitcoin Socio-Economic Bubble Traces (Garcia et al. Benchmark)",
+      "source_ref": "ID-02",
+      "scale": "Early historical Bitcoin price, search query, social media, and user adoption series",
+      "granularity": "Daily/high-frequency bubble cycle time series",
+      "strengths": [
+        "Canonical benchmark quantifying socio-economic feedback loops in early Bitcoin"
+      ],
+      "limitations": [
+        "Predates DeFi, stablecoins, perpetual futures, and modern ETFs/institutional flows"
+      ]
+    },
+    {
+      "dataset_id": "IDDS-004",
+      "name": "Reddit & Twitter Information-Operation Behavioral Benchmarks",
+      "source_ref": "ID-10",
+      "scale": "Platform transparency-report labeled organic vs. coordinated actor trajectories (incl. DeBERTa agreement pairs)",
+      "granularity": "Account-level sequential timestamped action trajectories (UTC)",
+      "strengths": [
+        "Detects coordinated actors via behavioral policies resistant to LLM-generated text obfuscation"
+      ],
+      "limitations": [
+        "Primarily calibrated on political/IO campaigns; requires domain transfer validation on crypto pump-and-promo groups"
+      ]
+    },
+    {
+      "dataset_id": "IDDS-005",
+      "name": "Dynamic Crypto Narrative Topic-Modeling Pipeline Corpus",
+      "source_ref": "ID-12",
+      "scale": "Multi-year timestamped academic/media text collections processed via BERTopic DTM",
+      "granularity": "Period-indexed c-TF-IDF topic evolution matrices",
+      "strengths": [
+        "Reproducible open-source dynamic topic tracking (BERTopic)",
+        "Captures emergence, mutation, peak, and decay"
+      ],
+      "limitations": [
+        "Sensitive to chunking window selection and preprocessing of slang/emojis"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "domain": "Cryptocurrency Sociology & Network Science Datasets",
+  "datasets": [
+    {
+      "dataset_id": "SNDS-001",
+      "name": "Bitcoin Transaction Graph + BitcoinTalk Paired Corpus",
+      "source_ref": "NET-01",
+      "time_coverage": "Nearly 13 years of Bitcoin transactions through late 2023",
+      "scale": "252M nodes, 785M edges, 670M transactions; 14,067,713 BitcoinTalk messages across 546,440 threads; 101,186 labeled addresses (33k entity-type)",
+      "access": "Public research release (arXiv:2411.10325)",
+      "strengths": [
+        "Jointly bridges on-chain graph and long-horizon forum social discourse",
+        "Timestamped edges and entity labels"
+      ],
+      "limitations": [
+        "LLM-assisted entity labeling introduces classification error risk",
+        "Forum text contains unverified claims and misinformation",
+        "English-speaking BitcoinTalk subset only"
+      ]
+    },
+    {
+      "dataset_id": "SNDS-002",
+      "name": "Cambridge Longitudinal BitcoinTalk Archive",
+      "source_ref": "NET-02",
+      "time_coverage": "November 2009 – February 2023",
+      "scale": "24.2M+ posts across 535,300 threads (with 4,218+ annotated ground-truth scam/actor posts)",
+      "access": "Academic research reference (University of Cambridge CST)",
+      "strengths": [
+        "Longest-running continuous crypto forum history",
+        "Labeled actor roles (scam owners, reporters, participants)"
+      ],
+      "limitations": [
+        "Deleted posts and moderation bias",
+        "Reflects legacy forum demographics rather than modern X/Discord/TikTok cohorts"
+      ]
+    },
+    {
+      "dataset_id": "SNDS-003",
+      "name": "Steem-to-Hive Blockchain Online Social Network Fork Dataset",
+      "source_ref": "NET-03",
+      "time_coverage": "Pre- and post-2020 Steem/Hive hard fork",
+      "scale": "1M+ registered user accounts with multilayer social and economic interactions",
+      "access": "Academic research release (Univ. of Milan / ResearchGate 377318665, 397473205)",
+      "strengths": [
+        "Exact ground-truth cross-chain identity linkage without heuristics",
+        "Ideal natural experiment for fork polarization and community migration"
+      ],
+      "limitations": [
+        "Incentivized token-reward social media differs from uncompensated discussion forums"
+      ]
+    },
+    {
+      "dataset_id": "SNDS-004",
+      "name": "Snapshot Off-Chain DAO Governance Dataset",
+      "source_ref": "NET-08",
+      "time_coverage": "October 2020 – November 2023",
+      "scale": "127,281 proposals and ~51 million votes across major DAOs",
+      "access": "Snapshot public archive / IMT Lucca & GESIS study (DAO_biases.pdf)",
+      "strengths": [
+        "Massive cross-DAO longitudinal scale",
+        "Tracks proposer identity, ballot option ordering, and vote power weights"
+      ],
+      "limitations": [
+        "Off-chain signaling only; misses pre-proposal private Discord/Telegram negotiation"
+      ]
+    },
+    {
+      "dataset_id": "SNDS-005",
+      "name": "Multi-Chain GitHub Developer Bipartite Network",
+      "source_ref": "NET-04",
+      "time_coverage": "Historical multi-year snapshot (plus Ethereum 2013–2022 OSS dataset in NET-05)",
+      "scale": "123 interconnected cryptocurrencies; BTC 832 devs, ETH 109,527 dev events (NET-04); Ethereum Gini 0.844 (NET-05)",
+      "access": "Public GitHub archives & academic replication studies",
+      "strengths": [
+        "Measures verifiable code-level collaboration rather than talk",
+        "Demonstrates leading cross-asset return synchronization"
+      ],
+      "limitations": [
+        "Commit counts do not equal code quality or economic impact",
+        "Pseudonymous multi-account handles"
+      ]
+    },
+    {
+      "dataset_id": "SNDS-006",
+      "name": "ERC-20 Co-Investment Network Dataset",
+      "source_ref": "NET-10",
+      "time_coverage": "Published 2021 cross-sectional/historical ERC-20 sample",
+      "scale": "317 ERC-20 tokens linked via shared institutional investors",
+      "access": "Open-access article (Frontiers in Physics, 10.3389/fphy.2021.631659)",
+      "strengths": [
+        "Captures institutional structural holes and capital bridge topology"
+      ],
+      "limitations": [
+        "Static/older 2021 snapshot; omits private undisclosed SAFT allocations"
+      ]
+    },
+    {
+      "dataset_id": "SNDS-007",
+      "name": "Bitcoin Lightning Network Topology Snapshots",
+      "source_ref": "NET-06",
+      "time_coverage": "April 2019 – September 2023 (Christian Decker BLN archive)",
+      "scale": "Multi-snapshot directed/undirected payment-channel graph",
+      "access": "Public GitHub archive (referenced in PMC12661409 & fc22centrality.pdf)",
+      "strengths": [
+        "Longitudinal tracking of off-chain payment hub centrality and robustness"
+      ],
+      "limitations": [
+        "Public gossip channels exclude private unannounced channels and real-time balance allocations"
+      ]
+    }
+  ]
+}

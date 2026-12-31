@@ -1,0 +1,170 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "domain": "Cryptocurrency Sociology & Network Science",
+  "mechanisms": [
+    {
+      "mechanism_id": "SN-001",
+      "name": "Hard-Fork Community Migration & Network Polarization",
+      "network_layer": "multilayer_social_and_governance",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "NET-03",
+        "NET-07"
+      ],
+      "structural_indicators": [
+        "Rising graph modularity (Q) separating competing ideological clusters",
+        "Declining cross-cluster edge density prior to governance split",
+        "Synchronized collective migration of densely connected subgraphs across fork boundary"
+      ],
+      "algorithms_and_methods": [
+        "Louvain / Leiden community detection across rolling temporal snapshots",
+        "Temporal node representation shift tracking (dynamic graph embeddings)",
+        "Jaccard similarity of active author cohorts pre- and post-fork"
+      ],
+      "competing_explanations": [
+        "Seasonal user attrition unrelated to governance conflict",
+        "Platform API/UX outage temporarily pushing users to mirrors"
+      ],
+      "limitations": [
+        "Unlike Steem/Hive (copied identities), most cross-platform migrations require noisy profile-matching heuristics"
+      ],
+      "validation_approach": "Compare pre-split subgraph cohesion against post-fork survival rate and activity retention."
+    },
+    {
+      "mechanism_id": "SN-002",
+      "name": "Cross-Project Developer Bridge Synchronization",
+      "network_layer": "code_and_protocol_development",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "NET-04",
+        "NET-05"
+      ],
+      "structural_indicators": [
+        "First-time bipartite edge linking a developer from Project A to Project B",
+        "Maintainer activity concentration (Gini coefficient ~0.844 in Ethereum OSS)",
+        "Core 4% cross-project developers responsible for ~10% of multi-chain edits"
+      ],
+      "algorithms_and_methods": [
+        "Bipartite graph projection (project-to-project shared developer edges)",
+        "Lorenz curve / Gini inequality tracking on commit and review events",
+        "Rolling Spearman return-correlation shift around connection timestamp (t=0)"
+      ],
+      "competing_explanations": [
+        "Common macro/sector beta lifting both assets simultaneously",
+        "Shared VC backing driving parallel hiring independent of organic OSS collaboration"
+      ],
+      "limitations": [
+        "GitHub commits include trivial formatting/docs updates unless filtered by code-impact weighting",
+        "Pseudonymous developer accounts may split identity across multiple GitHub handles"
+      ],
+      "validation_approach": "Bootstrap comparison of newly linked cryptocurrency pairs vs. random market-cap/age-matched control pairs over 2.5–6.5 month forward windows."
+    },
+    {
+      "mechanism_id": "SN-003",
+      "name": "DAO Author-Framing & Voting-Power Centralization",
+      "network_layer": "governance_and_authority",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "NET-07",
+        "NET-08",
+        "NET-09"
+      ],
+      "structural_indicators": [
+        "Author-selected ballot option capturing +58.8 ppt voting share (+29.7 ppt net of author's own vote)",
+        "First-listed option order bias (+7.7 ppt) and approval bias (+27.1 ppt)",
+        "High Herfindahl-Hirschman Index (HHI) / Gini in token-weighted voting power with low retail turnout"
+      ],
+      "algorithms_and_methods": [
+        "Fractional-logit decomposition separating mechanical author weight from follower imitation",
+        "Delegation-graph PageRank and voter-coalition clustering",
+        "Horizontal-conflict tracking (whale vs. small-holder vote divergence)"
+      ],
+      "competing_explanations": [
+        "Pre-vote off-chain consensus filtering ensuring only widely supported proposals reach ballot",
+        "Rational delegation by time-constrained retail holders to domain experts"
+      ],
+      "limitations": [
+        "Off-chain Snapshot data omits private Discord/Telegram negotiation occurring before proposal creation"
+      ],
+      "validation_approach": "Fixed-effects regression across DAOs separating proposer self-vote from independent follower vote share."
+    },
+    {
+      "mechanism_id": "SN-004",
+      "name": "VC / Institutional Co-Investment Structural Holes",
+      "network_layer": "capital_and_co_investment",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "NET-10"
+      ],
+      "structural_indicators": [
+        "Low local clustering coefficient paired with high betweenness centrality on shared institutional investors",
+        "Top 20% of tokens capturing 85% of co-investment network valuation concentration"
+      ],
+      "algorithms_and_methods": [
+        "Burt structural-hole constraint metric on bipartite fund-to-token graphs",
+        "K-core decomposition identifying entrenched capital syndicate cores"
+      ],
+      "competing_explanations": [
+        "Publicly visible narrative rotations causing funds to independently invest in similar sectors"
+      ],
+      "limitations": [
+        "Private SAFTs, undisclosed OTC deals, and shadow funds are omitted from public co-investment disclosures — never infer undisclosed ties without evidence"
+      ],
+      "validation_approach": "Compare valuation/liquidity co-movement of structural-hole bridges against matched non-bridged token pairs."
+    },
+    {
+      "mechanism_id": "SN-005",
+      "name": "Routing & Settlement Hub Centralization",
+      "network_layer": "infrastructure_and_settlement",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "NET-01",
+        "NET-06"
+      ],
+      "structural_indicators": [
+        "Power-law betweenness centrality distribution in Lightning Network payment channels",
+        "Concentration of active transaction edges around labeled exchange/custodian clusters"
+      ],
+      "algorithms_and_methods": [
+        "Temporal snapshot betweenness/closeness centrality tracking",
+        "Heuristic address clustering with explicit entity-type labeling (exchange vs. miner vs. unknown)"
+      ],
+      "competing_explanations": [
+        "Economic efficiency naturally favoring well-capitalized liquidity hubs for lower routing fees"
+      ],
+      "limitations": [
+        "Public blockchain transfers DO NOT prove buying, selling, or accumulation without independent venue attribution"
+      ],
+      "validation_approach": "Cross-check topology changes against targeted node-removal robustness simulations."
+    },
+    {
+      "mechanism_id": "SN-006",
+      "name": "Cross-Platform Bot Funnel & Coordinated Amplification",
+      "network_layer": "communication_and_manipulation",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "NET-11",
+        "NET-12",
+        "NET-13"
+      ],
+      "structural_indicators": [
+        "Dense star/hub patterns of bot accounts sharing external invite links (93% to Telegram pump channels in Twitter bot study)",
+        "Synchronized sub-minute posting bursts across newly created accounts",
+        "Heavy-tailed author skew where tiny minority accounts for vast majority of mention volume"
+      ],
+      "algorithms_and_methods": [
+        "Directed URL/invite-link bipartite graph mapping (source platform -> destination room)",
+        "Temporal burstiness & inter-event time entropy scoring",
+        "Retweet/reply graph bot-cluster detection (DNA/behavioral sequence similarity)"
+      ],
+      "competing_explanations": [
+        "Legitimate viral community event or official airdrop referral campaign"
+      ],
+      "limitations": [
+        "LLM-generated varied phrasing degrades classical exact-text similarity heuristics"
+      ],
+      "validation_approach": "Precision/recall audit against documented historical pump-and-dump announcement timestamps."
+    }
+  ]
+}

@@ -213,27 +213,122 @@ async fn cognition_metrics(
 }
 
 async fn run_shadow_cycle(s: Arc<AppState>) -> Result<Value, StatusCode> {
-    if s.agent.paused().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)? {
+    if s.agent.paused().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? {
         return Ok(json!({"paused":true,"mode":"shadow","submitted":false}));
     }
-    let snapshot=s.market.xlm_usdc().await.map_err(|error|{tracing::warn!(%error,"shadow agent market observation failed");StatusCode::BAD_GATEWAY})?;
-    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
-    let stale=now.saturating_sub(snapshot.retrieved_at_unix_ms as i64)>120_000;
-    let mut market=serde_json::to_value(snapshot).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    market["stale"]=json!(stale);
-    let cognition=s.cognition.clone();
-    let context=tokio::task::spawn_blocking(move||cognition.recall("XLM USDC current market liquidity spread risk evidence and strategy readiness",8))
-        .await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error|{tracing::warn!(%error,"shadow agent cognition retrieval failed");StatusCode::SERVICE_UNAVAILABLE})?;
-    let context=serde_json::to_value(context).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let mut checks=Vec::new();
-    if s.kill_switch_active {checks.push("global_kill_switch_active".to_string())}
-    if !RiskPolicy::default().live_execution_enabled {checks.push("risk_policy_live_execution_disabled".to_string())}
-    let agent=s.agent.clone();
-    let decision=tokio::task::spawn_blocking(move||agent.record_shadow_decision(now,market,context,checks))
-        .await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error|{tracing::error!(%error,"shadow agent decision persistence failed");StatusCode::SERVICE_UNAVAILABLE})?;
-    serde_json::to_value(decision).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)
+    let snapshot = s.market.xlm_usdc().await.map_err(|error| {
+        tracing::warn!(%error, "shadow agent market observation failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .as_millis() as i64;
+    let stale = now.saturating_sub(snapshot.retrieved_at_unix_ms as i64) > 120_000;
+    let mut market = serde_json::to_value(snapshot).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    market["stale"] = json!(stale);
+
+    let (portfolio, portfolio_complete) = match env::var("STELLAR_ACCOUNT_PUBLIC_KEY") {
+        Ok(account_id) => match s.market.account_snapshot(&account_id).await {
+            Ok(account) => {
+                let unpriced: Vec<_> = account.balances.iter().filter(|b| {
+                    b.asset_type != "native"
+                        && !(b.asset_code.as_deref() == Some("USDC")
+                            && b.asset_issuer.as_deref() == Some(USDC_ISSUER))
+                }).map(|b| json!({"asset_type":b.asset_type,"asset_code":b.asset_code,"asset_issuer":b.asset_issuer,"balance":b.balance})).collect();
+                let portfolio = json!({
+                    "account_id":account.account_id,
+                    "sequence":account.sequence,
+                    "last_modified_ledger":account.last_modified_ledger,
+                    "retrieved_at_unix_ms":account.retrieved_at_unix_ms,
+                    "balances":account.balances,
+                    "unpriced_assets":unpriced,
+                    "coverage":"incomplete_claimables_liquidity_pools_and_soroban_not_observed"
+                });
+                (portfolio, false)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "shadow agent wallet observation unavailable");
+                (json!({"status":"unavailable"}), false)
+            }
+        },
+        Err(_) => (json!({"status":"account_identity_not_configured"}), false),
+    };
+
+    let resolution = CandleResolution::parse("1h").expect("1h is a built-in resolution");
+    let store = s.store.clone();
+    let watermark = tokio::task::spawn_blocking(move || store.candle_watermark(resolution.millis))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let end = now.div_euclid(resolution.millis) * resolution.millis;
+    let start = watermark
+        .unwrap_or_else(|| end.saturating_sub(resolution.max_window_ms))
+        .saturating_sub(2 * resolution.millis)
+        .max(0);
+    let (strategy_status, candidate_signal, strategy_report) =
+        match s.market.trade_candles(resolution, start, end).await {
+            Ok(candles) => {
+                let store = s.store.clone();
+                let observed_at = now;
+                let persisted = candles.clone();
+                tokio::task::spawn_blocking(move || {
+                    store.upsert_candles(&persisted, resolution.millis, end, observed_at)
+                })
+                .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                let store = s.store.clone();
+                let history = tokio::task::spawn_blocking(move || {
+                    store.latest_candles(resolution.millis, 2_000)
+                })
+                .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                let signal = if history.len() >= 20 {
+                    let fast = history[history.len() - 5..].iter().map(|c| c.close).sum::<f64>() / 5.0;
+                    let slow = history[history.len() - 20..].iter().map(|c| c.close).sum::<f64>() / 20.0;
+                    if fast > slow { "candidate_long" } else { "candidate_flat_or_exit" }
+                } else { "insufficient_history" };
+                let report = crate::strategy::walk_forward_validate(&history, 3, 100.0, 0.1, 10.0, 5.0)
+                    .ok()
+                    .and_then(|r| serde_json::to_value(r).ok());
+                let status = if report.is_some() { "walk_forward_evaluated" } else { "insufficient_history_or_validation_error" };
+                (status, signal, report.unwrap_or(Value::Null))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "shadow agent candle evaluation unavailable");
+                ("market_history_unavailable", "abstain", Value::Null)
+            }
+        };
+
+    let cognition = s.cognition.clone();
+    let retrieved = tokio::task::spawn_blocking(move || {
+        cognition.recall("XLM USDC current market liquidity spread risk evidence and strategy readiness", 8)
+    })
+    .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|error| {
+        tracing::warn!(%error, "shadow agent cognition retrieval failed");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    let context = json!({
+        "retrieval": retrieved,
+        "portfolio_observation": portfolio,
+        "portfolio_coverage_complete": portfolio_complete,
+        "strategy_status": strategy_status,
+        "candidate_signal": candidate_signal,
+        "walk_forward_report": strategy_report,
+        "candidate_is_not_authorization": true
+    });
+    let mut checks = Vec::new();
+    if s.kill_switch_active { checks.push("global_kill_switch_active".to_string()) }
+    if !RiskPolicy::default().live_execution_enabled { checks.push("risk_policy_live_execution_disabled".to_string()) }
+    if !portfolio_complete { checks.push("portfolio_coverage_incomplete_or_unavailable".to_string()) }
+    let agent = s.agent.clone();
+    let decision = tokio::task::spawn_blocking(move || agent.record_shadow_decision(now, market, context, checks))
+        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error| {
+            tracing::error!(%error, "shadow agent decision persistence failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
+    serde_json::to_value(decision).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn agent_status(State(s):State<Arc<AppState>>,h:HeaderMap)->Result<Json<Value>,StatusCode>{

@@ -609,7 +609,7 @@ async fn live_account_status(
         let selling = b.selling_liabilities.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
         if b.asset_type == "native" { xlm += amount; xlm_selling += selling; }
         if b.asset_code.as_deref() == Some("USDC") && b.asset_issuer.as_deref() == Some(USDC_ISSUER) {
-            usdc += amount; usdc_selling += selling; usdc_authorized = b.is_authorized;
+            usdc += amount; usdc_selling += selling; usdc_authorized = b.is_authorized.unwrap_or(false);
         }
     }
     Ok(Json(json!({

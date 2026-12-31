@@ -1,5 +1,4 @@
 mod cognition;
-mod cognition;
 mod market;
 mod github_skills;
 mod reasoning;

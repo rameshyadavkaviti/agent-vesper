@@ -574,6 +574,66 @@ async fn validate_transaction_intent(
     Ok(Json(payload))
 }
 
+async fn live_account_status(
+    State(s): State<Arc<AppState>>,
+    h: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    authorize(&h, s.token.as_deref())?;
+    let expected = env::var("STELLAR_ACCOUNT_PUBLIC_KEY")
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let signer = s.signer.status().await.map_err(|error| {
+        tracing::warn!(%error, "isolated signer status unavailable");
+        StatusCode::SERVICE_UNAVAILABLE
+    })?;
+    let signer_key = signer.get("public_key").and_then(Value::as_str)
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    if signer_key != expected {
+        tracing::error!("configured Stellar account does not match isolated signer key");
+        return Err(StatusCode::CONFLICT);
+    }
+    let account = s.market.account_snapshot(&expected).await.map_err(|error| {
+        tracing::warn!(%error, "Live account read failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let market = s.market.xlm_usdc().await.map_err(|error| {
+        tracing::warn!(%error, "Live market read failed");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let mut xlm = 0.0_f64;
+    let mut usdc = 0.0_f64;
+    let mut xlm_selling = 0.0_f64;
+    let mut usdc_selling = 0.0_f64;
+    let mut usdc_authorized = false;
+    for b in &account.balances {
+        let amount = b.balance.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let selling = b.selling_liabilities.parse::<f64>().map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if b.asset_type == "native" { xlm += amount; xlm_selling += selling; }
+        if b.asset_code.as_deref() == Some("USDC") && b.asset_issuer.as_deref() == Some(USDC_ISSUER) {
+            usdc += amount; usdc_selling += selling; usdc_authorized = b.is_authorized;
+        }
+    }
+    Ok(Json(json!({
+        "network":"stellar-mainnet",
+        "account_id":account.account_id,
+        "account_matches_signer":true,
+        "signer_ready":signer.get("process_ready").and_then(Value::as_bool)==Some(true),
+        "signing_blocked":signer.get("signing_blocked").and_then(Value::as_bool).unwrap_or(true),
+        "submission_enabled":false,
+        "kill_switch_active":s.kill_switch_active,
+        "sequence":account.sequence,
+        "last_modified_ledger":account.last_modified_ledger,
+        "xlm_balance":xlm,
+        "xlm_selling_liabilities":xlm_selling,
+        "usdc_balance":usdc,
+        "usdc_selling_liabilities":usdc_selling,
+        "usdc_authorized":usdc_authorized,
+        "mid_price_usdc_per_xlm":market.mid_price,
+        "market_status":market.status,
+        "retrieved_at_unix_ms":account.retrieved_at_unix_ms,
+        "authority":"read_only_account_and_signer_identity_check"
+    })))
+}
+
 async fn portfolio_observe(
     State(s): State<Arc<AppState>>,
     h: HeaderMap,
@@ -1430,6 +1490,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/strategies/walk-forward", get(walk_forward_backtest))
         .route("/v1/wallet/observe", get(wallet_observe))
         .route("/v1/portfolio/observe", get(portfolio_observe))
+        .route("/v1/live/status", get(live_account_status))
         .route(
             "/v1/transactions/intent/validate",
             post(validate_transaction_intent),

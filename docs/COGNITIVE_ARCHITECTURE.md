@@ -1,6 +1,6 @@
 # VESPER Cognitive Architecture Specification
 
-**Status:** PLANNED — architecture baseline, not implemented capability  
+**Status:** PARTIALLY IMPLEMENTED — cognitive memory/retrieval foundation integrated on `vesper/cognition-integration`; full orchestration and adaptive cognition remain planned  
 **Version:** 0.2  
 **Scope:** Integrated intelligence and decision-support architecture; first vertical slice is read-only Stellar asset assessment.
 
@@ -33,6 +33,8 @@ Technology choices such as database engine, message broker, and deployment topol
 
 
 VESPER is not a collection of independent skills. It is a coordinated system that turns observations into traceable decisions, measures outcomes, and improves only through validated feedback.
+
+The first implemented cognitive slice provides provenance-aware semantic memory, bounded episodic experience records, and goal-directed lexical retrieval across the existing compiled Skill registry. It is a context/recommendation service only; it is not yet a full cognitive orchestrator, semantic embedding system, autonomous research engine, or self-modifying agent. See [COGNITIVE_ENGINE.md](COGNITIVE_ENGINE.md) and [COGNITIVE_INTEGRATION_REVIEW.md](COGNITIVE_INTEGRATION_REVIEW.md).
 
 The architecture must optimize verified decision quality, sustainable risk-adjusted capital growth, reliability, and total operating cost. A component is justified only when it measurably improves one or more of these outcomes.
 

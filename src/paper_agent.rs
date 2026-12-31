@@ -36,7 +36,7 @@ impl PaperAgent {
         let now=now_ms();
         let res=CandleResolution::parse("1h").ok_or("unsupported_resolution")?;
         let end=now.div_euclid(res.millis)*res.millis;
-        let start=end.saturating_sub(res.millis*80);
+        let start=end.saturating_sub(res.millis*48);
         let candles=market.trade_candles(res,start,end).await?;
         let book=market.xlm_usdc().await?;
         let price=book.mid_price.ok_or("market_mid_price_unavailable")?;

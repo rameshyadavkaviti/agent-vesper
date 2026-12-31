@@ -1,6 +1,6 @@
 # VESPER Project Status
 
-**Last assessed:** 2026-12-25 (UTC)  
+**Last assessed:** 2026-12-31 (UTC)  
 **Repository:** rameshyadavkaviti/agent-vesper  
 **Default branch:** main  
 **Latest verified commit:** 7cc59e0cad8ec27073a49e037f4a87764362538d  
@@ -101,3 +101,15 @@ CI generates Cargo.lock on first run, commits it to the PR branch, and runs Clip
 - Railway variable names currently include STELLAR_ACCOUNT_PUBLIC_KEY, STELLAR_HORIZON_URL, STELLAR_NETWORK, and VESPER_API_TOKEN. Values remain redacted and were not read.
 - VESPER_KILL_SWITCH is not currently configured; the new runtime therefore defaults it to active. VESPER_SIGNING_SECRET is not configured.
 - Direct HTTP verification was not possible from the execution environment; deployment status is based on Railway's service/deployment state, not a direct /health request.
+
+
+## Cognitive foundation integration (2026-12-31)
+
+- A clean integration branch `vesper/cognition-integration` was created from current `main`; no changes were made to `main` or Railway.
+- The provenance-aware cognitive knowledge and experience engine from `vesper/cognitive-knowledge-engine` has been ported onto the current mainline architecture in this branch.
+- Implemented in branch source: versioned semantic knowledge ingestion, deterministic chunking and lexical retrieval, episodic experience memory, Skill-candidate retrieval, authenticated cognition APIs, and capability reporting.
+- Endpoints: `POST /v1/cognition/knowledge`, `POST /v1/cognition/recall`, `POST /v1/cognition/experiences`, and `GET /v1/cognition/metrics`.
+- Authority remains context/recommendation only. The cognition engine cannot execute or enable Skills, change risk controls, sign, submit, trade, or mutate wallets.
+- Financial experience learning remains rejected pending authoritative reconciliation of realized outcomes.
+- The existing cognitive implementation's latest branch CI passed before porting. Fresh CI for `vesper/cognition-integration` is the next required gate; this feature is not production-verified.
+- See `docs/COGNITIVE_ENGINE.md` and `docs/COGNITIVE_INTEGRATION_REVIEW.md` for contracts and residual gaps.

@@ -263,8 +263,29 @@ struct AggregationEmbedded {
     records: Vec<AggregationRecord>,
 }
 
+fn deserialize_horizon_timestamp<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Timestamp {
+        Integer(i64),
+        String(String),
+    }
+
+    match Timestamp::deserialize(deserializer)? {
+        Timestamp::Integer(value) => Ok(value),
+        Timestamp::String(value) => value.parse::<i64>().map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct AggregationRecord {
+    // Horizon has emitted this millisecond timestamp as both a JSON integer
+    // and a decimal string. Accept both wire representations without
+    // weakening validation of the timestamp value itself.
+    #[serde(deserialize_with = "deserialize_horizon_timestamp")]
     timestamp: i64,
     trade_count: i64,
     base_volume: String,
@@ -462,6 +483,29 @@ impl MarketClient {
 #[cfg(test)]
 mod candle_tests {
     use super::*;
+    #[test]
+    fn decodes_horizon_timestamps_as_json_integers_or_decimal_strings() {
+        let numeric: AggregationRecord = serde_json::from_str(
+            r#"{"timestamp":1798426800000,"trade_count":1,"base_volume":"2","counter_volume":"3","open":"1","high":"1","low":"1","close":"1"}"#,
+        )
+        .unwrap();
+        let string: AggregationRecord = serde_json::from_str(
+            r#"{"timestamp":"1798426800000","trade_count":1,"base_volume":"2","counter_volume":"3","open":"1","high":"1","low":"1","close":"1"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(numeric.timestamp, 1_798_426_800_000);
+        assert_eq!(string.timestamp, numeric.timestamp);
+    }
+
+    #[test]
+    fn rejects_non_numeric_horizon_timestamp_strings() {
+        let result = serde_json::from_str::<AggregationRecord>(
+            r#"{"timestamp":"not-a-timestamp","trade_count":1,"base_volume":"2","counter_volume":"3","open":"1","high":"1","low":"1","close":"1"}"#,
+        );
+        assert!(result.is_err());
+    }
+
     #[test]
     fn supports_only_bounded_horizon_resolutions() {
         assert_eq!(CandleResolution::parse("1m").unwrap().millis, 60_000);

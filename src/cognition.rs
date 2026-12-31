@@ -223,7 +223,8 @@ impl CognitionEngine {
 
     pub fn ingest(&self, document: KnowledgeDocument) -> Result<KnowledgeIngestResult, String> {
         validate_document(&document)?;
-        let encoded_document = serde_json::to_string(&document).map_err(|_| "invalid_knowledge_document")?;
+        let encoded_document =
+            serde_json::to_string(&document).map_err(|_| "invalid_knowledge_document")?;
         let mut db = self.connect().map_err(storage_error)?;
         let db_tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -295,8 +296,7 @@ impl CognitionEngine {
                 |row| row.get::<_, i64>(0),
             )
             .map_err(storage_error)?;
-        if existing_bytes.saturating_add(document.content.len() as i64)
-            > MAX_TOTAL_KNOWLEDGE_BYTES
+        if existing_bytes.saturating_add(document.content.len() as i64) > MAX_TOTAL_KNOWLEDGE_BYTES
         {
             return Err("knowledge_storage_limit_reached".into());
         }
@@ -366,49 +366,49 @@ impl CognitionEngine {
             .collect::<Vec<_>>();
         let (route, route_reason, recommended_skill, skill_margin) =
             match enabled_candidates.first() {
-            Some(best) if best.lexical_relevance >= 0.5 => {
-                let margin = enabled_candidates
-                    .get(1)
-                    .map(|next| best.adjusted_relevance - next.adjusted_relevance)
-                    .unwrap_or(best.adjusted_relevance);
-                if margin >= 0.15 {
-                    (
-                        "fast_path_candidate",
-                        "one enabled Skill matches the goal with a clear retrieval margin",
-                        Some(SkillVersionRef {
-                            skill_id: best.skill_id.clone(),
-                            version: best.version.clone(),
-                        }),
-                        margin,
-                    )
-                } else {
-                    (
-                        "deliberate_review",
-                        "Skill matches are ambiguous; compare retrieved evidence before acting",
-                        None,
-                        margin,
-                    )
+                Some(best) if best.lexical_relevance >= 0.5 => {
+                    let margin = enabled_candidates
+                        .get(1)
+                        .map(|next| best.adjusted_relevance - next.adjusted_relevance)
+                        .unwrap_or(best.adjusted_relevance);
+                    if margin >= 0.15 {
+                        (
+                            "fast_path_candidate",
+                            "one enabled Skill matches the goal with a clear retrieval margin",
+                            Some(SkillVersionRef {
+                                skill_id: best.skill_id.clone(),
+                                version: best.version.clone(),
+                            }),
+                            margin,
+                        )
+                    } else {
+                        (
+                            "deliberate_review",
+                            "Skill matches are ambiguous; compare retrieved evidence before acting",
+                            None,
+                            margin,
+                        )
+                    }
                 }
-            }
-            Some(_) => (
-                "deliberate_review",
-                "no Skill met the deterministic relevance threshold",
-                None,
-                0.0,
-            ),
-            None if !all_skill_candidates.is_empty() => (
-                "deliberate_review",
-                "matching Skill metadata is available but its version is disabled",
-                None,
-                0.0,
-            ),
-            None => (
-                "no_match",
-                "no enabled Skill matched; use retrieved knowledge or abstain",
-                None,
-                0.0,
-            ),
-        };
+                Some(_) => (
+                    "deliberate_review",
+                    "no Skill met the deterministic relevance threshold",
+                    None,
+                    0.0,
+                ),
+                None if !all_skill_candidates.is_empty() => (
+                    "deliberate_review",
+                    "matching Skill metadata is available but its version is disabled",
+                    None,
+                    0.0,
+                ),
+                None => (
+                    "no_match",
+                    "no enabled Skill matched; use retrieved knowledge or abstain",
+                    None,
+                    0.0,
+                ),
+            };
         let candidate_limit = limit.min(10);
         let mut skill_candidates = all_skill_candidates
             .iter()
@@ -417,7 +417,8 @@ impl CognitionEngine {
             .collect::<Vec<_>>();
         if let Some(recommended) = &recommended_skill {
             if !skill_candidates.iter().any(|candidate| {
-                candidate.skill_id == recommended.skill_id && candidate.version == recommended.version
+                candidate.skill_id == recommended.skill_id
+                    && candidate.version == recommended.version
             }) {
                 if let Some(candidate) = all_skill_candidates.iter().find(|candidate| {
                     candidate.skill_id == recommended.skill_id
@@ -507,11 +508,12 @@ impl CognitionEngine {
             })
             .map_err(storage_error)?;
 
-        let mut candidates: HashMap<i64, (KnowledgeChunk, HashMap<String, usize>)> =
-            HashMap::new();
+        let mut candidates: HashMap<i64, (KnowledgeChunk, HashMap<String, usize>)> = HashMap::new();
         for row in rows {
             let (id, chunk, term, frequency) = row.map_err(storage_error)?;
-            let entry = candidates.entry(id).or_insert_with(|| (chunk, HashMap::new()));
+            let entry = candidates
+                .entry(id)
+                .or_insert_with(|| (chunk, HashMap::new()));
             entry.1.insert(term, frequency);
         }
         let mut ranked = candidates
@@ -538,9 +540,7 @@ impl CognitionEngine {
         }
         let db = self.connect().map_err(storage_error)?;
         let mut statement = db
-            .prepare(
-                "SELECT manifest_json,enabled FROM skills ORDER BY skill_id,version LIMIT ?1",
-            )
+            .prepare("SELECT manifest_json,enabled FROM skills ORDER BY skill_id,version LIMIT ?1")
             .map_err(storage_error)?;
         let manifests = statement
             .query_map([MAX_SKILL_VERSIONS], |row| {
@@ -550,16 +550,14 @@ impl CognitionEngine {
         let mut candidates = Vec::new();
         for row in manifests {
             let (raw, enabled) = row.map_err(storage_error)?;
-            let manifest: SkillManifest = serde_json::from_str(&raw).map_err(|_| "invalid_skill_manifest")?;
+            let manifest: SkillManifest =
+                serde_json::from_str(&raw).map_err(|_| "invalid_skill_manifest")?;
             let searchable = format!(
                 "{} {} {} {}",
                 manifest.name, manifest.description, manifest.id, manifest.handler
             );
-            let lexical_relevance = lexical_score(
-                &terms,
-                &term_frequencies(&searchable),
-                &manifest.name,
-            );
+            let lexical_relevance =
+                lexical_score(&terms, &term_frequencies(&searchable), &manifest.name);
             if lexical_relevance <= 0.0 {
                 continue;
             }
@@ -573,7 +571,8 @@ impl CognitionEngine {
                 )
                 .map_err(storage_error)?;
             let evaluated = successes + failures;
-            let smoothed_reported_success_rate = (successes as f64 + 1.0) / (evaluated as f64 + 2.0);
+            let smoothed_reported_success_rate =
+                (successes as f64 + 1.0) / (evaluated as f64 + 2.0);
             let adjusted_relevance =
                 lexical_relevance * (0.65 + 0.35 * smoothed_reported_success_rate);
             candidates.push(SkillCandidate {
@@ -674,7 +673,11 @@ impl CognitionEngine {
     pub fn record_experience(&self, input: ExperienceInput) -> Result<ExperienceRecord, String> {
         validate_experience(&input)?;
         let encoded = serde_json::to_string(&input).map_err(|_| "invalid_experience")?;
-        let reflection = reflection_for(&input.task_family, input.skill_id.as_deref(), &input.outcome);
+        let reflection = reflection_for(
+            &input.task_family,
+            input.skill_id.as_deref(),
+            &input.outcome,
+        );
         let mut db = self.connect().map_err(storage_error)?;
         let db_tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -730,29 +733,32 @@ impl CognitionEngine {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(storage_error)?;
-        if experience_count >= MAX_EXPERIENCES || experience_bytes + encoded.len() as i64 > MAX_EXPERIENCE_BYTES {
+        if experience_count >= MAX_EXPERIENCES
+            || experience_bytes + encoded.len() as i64 > MAX_EXPERIENCE_BYTES
+        {
             return Err("experience_storage_limit_reached".into());
         }
 
-        db_tx.execute(
-            "INSERT INTO cognitive_experiences(
+        db_tx
+            .execute(
+                "INSERT INTO cognitive_experiences(
                 experience_id,task_family,skill_id,skill_version,outcome,evaluator_type,
                 evaluator_signal_id,evidence_reference,input_json,reflection
              ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![
-                input.experience_id,
-                input.task_family,
-                input.skill_id,
-                input.skill_version,
-                input.outcome,
-                input.evaluator_type,
-                input.evaluator_signal_id,
-                input.evidence_reference,
-                encoded,
-                reflection
-            ],
-        )
-        .map_err(storage_error)?;
+                params![
+                    input.experience_id,
+                    input.task_family,
+                    input.skill_id,
+                    input.skill_version,
+                    input.outcome,
+                    input.evaluator_type,
+                    input.evaluator_signal_id,
+                    input.evidence_reference,
+                    encoded,
+                    reflection
+                ],
+            )
+            .map_err(storage_error)?;
         let created_at = db_tx
             .query_row(
                 "SELECT created_at FROM cognitive_experiences WHERE experience_id=?1",
@@ -799,12 +805,12 @@ impl CognitionEngine {
                 row.get::<_, i64>(0)
             })
             .map_err(storage_error)?;
-        let (signal_linked_experiences, reported_successes, reported_failures, reported_abstentions): (
-            i64,
-            i64,
-            i64,
-            i64,
-        ) = db
+        let (
+            signal_linked_experiences,
+            reported_successes,
+            reported_failures,
+            reported_abstentions,
+        ): (i64, i64, i64, i64) = db
             .query_row(
                 "SELECT COUNT(*),COALESCE(SUM(outcome='success'),0),
                         COALESCE(SUM(outcome='failure'),0),COALESCE(SUM(outcome='abstain'),0)
@@ -856,7 +862,10 @@ fn validate_document(document: &KnowledgeDocument) -> Result<(), String> {
         )
         || !document.confidence.is_finite()
         || !(0.0..=1.0).contains(&document.confidence)
-        || document.source_timestamp.as_ref().is_some_and(|value| value.len() > 64)
+        || document
+            .source_timestamp
+            .as_ref()
+            .is_some_and(|value| value.len() > 64)
         || document
             .supersedes_document_id
             .as_ref()
@@ -869,7 +878,10 @@ fn validate_document(document: &KnowledgeDocument) -> Result<(), String> {
         document.title,
         document.source_uri,
         document.source_timestamp.as_deref().unwrap_or_default(),
-        document.supersedes_document_id.as_deref().unwrap_or_default()
+        document
+            .supersedes_document_id
+            .as_deref()
+            .unwrap_or_default()
     );
     if contains_stellar_secret(&document.content) || contains_stellar_secret(&metadata) {
         return Err("signing_secret_material_rejected".into());
@@ -902,7 +914,10 @@ fn validate_experience(input: &ExperienceInput) -> Result<(), String> {
     {
         return Err("signing_secret_material_rejected".into());
     }
-    if input.task_family.to_ascii_lowercase().starts_with("finance.")
+    if input
+        .task_family
+        .to_ascii_lowercase()
+        .starts_with("finance.")
         || input
             .skill_id
             .as_deref()
@@ -919,7 +934,10 @@ fn validate_experience(input: &ExperienceInput) -> Result<(), String> {
 }
 
 fn validate_query(query: &str, limit: usize) -> Result<(), String> {
-    if query.trim().is_empty() || query.len() > MAX_QUERY_BYTES || !(1..=MAX_RETRIEVAL_LIMIT).contains(&limit) {
+    if query.trim().is_empty()
+        || query.len() > MAX_QUERY_BYTES
+        || !(1..=MAX_RETRIEVAL_LIMIT).contains(&limit)
+    {
         return Err("invalid_retrieval_query".into());
     }
     Ok(())
@@ -985,8 +1003,8 @@ fn split_document(title: &str, content: &str) -> Vec<(String, String)> {
 
 fn raw_tokens(value: &str) -> Vec<String> {
     const STOP_WORDS: &[&str] = &[
-        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it",
-        "of", "on", "or", "that", "the", "this", "to", "was", "were", "with",
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of",
+        "on", "or", "that", "the", "this", "to", "was", "were", "with",
     ];
     let mut terms = Vec::new();
     let mut current = String::new();
@@ -1061,11 +1079,15 @@ fn reflection_for(task_family: &str, skill_id: Option<&str>, outcome: &str) -> S
 }
 
 fn contains_stellar_secret(content: &str) -> bool {
-    content.split(|character: char| !character.is_ascii_alphanumeric()).any(|token| {
-        token.len() == 56
-            && token.starts_with('S')
-            && token.bytes().all(|byte| byte.is_ascii_uppercase() || (b'2'..=b'7').contains(&byte))
-    })
+    content
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|token| {
+            token.len() == 56
+                && token.starts_with('S')
+                && token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || (b'2'..=b'7').contains(&byte))
+        })
 }
 
 fn storage_error(error: rusqlite::Error) -> String {
@@ -1165,16 +1187,17 @@ mod tests {
 
     #[test]
     fn documents_reject_secret_material_and_unbounded_input() {
-        let mut private = document(
-            "doc.secret",
-            "source.secret",
-            "Secret",
-            "sample",
-        );
+        let mut private = document("doc.secret", "source.secret", "Secret", "sample");
         private.content = format!("signer value S{}", "A".repeat(55));
-        assert_eq!(validate_document(&private).unwrap_err(), "signing_secret_material_rejected");
+        assert_eq!(
+            validate_document(&private).unwrap_err(),
+            "signing_secret_material_rejected"
+        );
         private.content = "x".repeat(MAX_DOCUMENT_BYTES + 1);
-        assert_eq!(validate_document(&private).unwrap_err(), "invalid_knowledge_document");
+        assert_eq!(
+            validate_document(&private).unwrap_err(),
+            "invalid_knowledge_document"
+        );
     }
 
     #[test]
@@ -1202,13 +1225,25 @@ mod tests {
         let path = dir.path().join("vesper.db");
         let engine = CognitionEngine::new(path.clone()).unwrap();
         let skills = SkillEngine::new(path).unwrap();
-        let first = skill("research.asset", "Asset research", "Review asset issuer evidence and risk");
-        let second = skill("research.risk", "Risk research", "Review asset risk and market evidence");
+        let first = skill(
+            "research.asset",
+            "Asset research",
+            "Review asset issuer evidence and risk",
+        );
+        let second = skill(
+            "research.risk",
+            "Risk research",
+            "Review asset risk and market evidence",
+        );
         skills.register(&first).unwrap();
         skills.register(&second).unwrap();
         skills.set_enabled(&first.id, &first.version, true).unwrap();
-        skills.set_enabled(&second.id, &second.version, true).unwrap();
-        let before = engine.recall("asset issuer evidence risk review", 10).unwrap();
+        skills
+            .set_enabled(&second.id, &second.version, true)
+            .unwrap();
+        let before = engine
+            .recall("asset issuer evidence risk review", 10)
+            .unwrap();
         assert_eq!(before.route, "deliberate_review");
         assert!(before.recommended_skill.is_none());
 
@@ -1228,7 +1263,9 @@ mod tests {
                 ))
                 .unwrap();
         }
-        let after = engine.recall("asset issuer evidence risk review", 10).unwrap();
+        let after = engine
+            .recall("asset issuer evidence risk review", 10)
+            .unwrap();
         assert_eq!(after.route, "fast_path_candidate");
         assert_eq!(
             after.recommended_skill,
@@ -1245,7 +1282,10 @@ mod tests {
     fn outcome_requires_external_signal_and_finance_requires_ledger_reconciliation() {
         let mut input = experience("run-1", "research.asset", "success");
         input.evaluator_signal_id.clear();
-        assert_eq!(validate_experience(&input).unwrap_err(), "invalid_or_ungrounded_experience");
+        assert_eq!(
+            validate_experience(&input).unwrap_err(),
+            "invalid_or_ungrounded_experience"
+        );
         input.evaluator_signal_id = "ci:run-1".into();
         input.task_family = "finance.strategy_review".into();
         assert_eq!(
@@ -1288,19 +1328,18 @@ mod tests {
         ];
         for (index, (_, id, title, content)) in cases.iter().enumerate() {
             engine
-                .ingest(document(
-                    id,
-                    &format!("source.{index}"),
-                    title,
-                    content,
-                ))
+                .ingest(document(id, &format!("source.{index}"), title, content))
                 .unwrap();
         }
         let started = std::time::Instant::now();
         let mut hits = 0usize;
         for (query, expected_id, _, _) in &cases {
             let context = engine.recall(query, 5).unwrap();
-            if context.knowledge.first().is_some_and(|item| item.document_id == *expected_id) {
+            if context
+                .knowledge
+                .first()
+                .is_some_and(|item| item.document_id == *expected_id)
+            {
                 hits += 1;
             }
         }

@@ -13,8 +13,8 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     routing::{get, post},
 };
-use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use cognition::{CognitionEngine, ExperienceInput, KnowledgeDocument};
+use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use risk::{RiskInput, RiskPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -180,13 +180,14 @@ async fn cognition_recall(
 ) -> Result<Json<Value>, StatusCode> {
     authorize(&h, s.token.as_deref())?;
     let cognition = s.cognition.clone();
-    let context = tokio::task::spawn_blocking(move || cognition.recall(&request.query, request.limit))
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|error| {
-            tracing::warn!(%error, "cognitive recall failed");
-            cognition_error_status(&error)
-        })?;
+    let context =
+        tokio::task::spawn_blocking(move || cognition.recall(&request.query, request.limit))
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|error| {
+                tracing::warn!(%error, "cognitive recall failed");
+                cognition_error_status(&error)
+            })?;
     Ok(Json(
         serde_json::to_value(context).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
     ))
@@ -1477,7 +1478,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/skills/execute", post(skills_execute))
         .route("/v1/cognition/knowledge", post(cognition_knowledge_ingest))
         .route("/v1/cognition/recall", post(cognition_recall))
-        .route("/v1/cognition/experiences", post(cognition_record_experience))
+        .route(
+            "/v1/cognition/experiences",
+            post(cognition_record_experience),
+        )
         .route("/v1/cognition/metrics", get(cognition_metrics))
         .route("/v1/signer/status", get(signer_status))
         .route("/v1/transactions/sign", post(sign_transaction))

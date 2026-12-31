@@ -1,0 +1,163 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "domain": "Cryptocurrency Information Diffusion & Narrative Dynamics",
+  "mechanisms": [
+    {
+      "mechanism_id": "INF-001",
+      "name": "Socio-Economic Narrative Feedback Loop",
+      "theoretical_foundation": "Narrative Economics (Shiller, 2017) & Feedback Cycles (Garcia et al., 2014).",
+      "source_refs": [
+        "ID-01",
+        "ID-02",
+        "ID-03"
+      ],
+      "lifecycle_stage": "growth_to_saturation",
+      "observable_indicators": [
+        "Synchronized rise in search volume, social mentions, and price returns",
+        "Declining ratio of technical discussion to price-target speculation",
+        "Expanding unique-author inflow"
+      ],
+      "detection_algorithms": [
+        "Vector Autoregression (VAR) / time-varying Granger causality",
+        "Rolling transfer entropy (nonlinear causality check)"
+      ],
+      "competing_explanations": [
+        "Macroeconomic liquidity expansion driving both price and search volume simultaneously",
+        "Exogenous technological or regulatory milestone"
+      ],
+      "limitations": [
+        "Cannot isolate whether narrative caused price or price caused narrative without strict intraday timestamp ordering"
+      ],
+      "validation_method": "Out-of-sample rolling lead-lag tests across bull and bear regimes."
+    },
+    {
+      "mechanism_id": "INF-002",
+      "name": "Epidemiological Attention Contagion (SIR Dynamics)",
+      "theoretical_foundation": "Susceptible-Infected-Recovered (SIR) epidemiological modeling of idea spread.",
+      "source_refs": [
+        "ID-01",
+        "ID-05"
+      ],
+      "lifecycle_stage": "emergence_to_decay",
+      "observable_indicators": [
+        "Effective reproduction number (R_t) > 1 during rapid narrative expansion",
+        "Prolonged 'infection' (active engagement) half-life relative to transient news",
+        "Global cross-region geographic diffusion"
+      ],
+      "detection_algorithms": [
+        "Time-varying SIR/SEIR parameter estimation on active unique authors",
+        "Exponential growth-rate fitting vs. saturation inflection detection"
+      ],
+      "competing_explanations": [
+        "Paid advertising or airdrop incentives mimicking high organic R_t"
+      ],
+      "limitations": [
+        "Assumes homogeneous mixing unless adapted to real community network topology"
+      ],
+      "validation_method": "Historical backtesting of R_t turning points against peak-attention decay across prior market cycles."
+    },
+    {
+      "mechanism_id": "INF-003",
+      "name": "Dynamic Narrative Mutation & Semantic Drift",
+      "theoretical_foundation": "Dynamic Topic Modeling & Memetic Evolution.",
+      "source_refs": [
+        "ID-04",
+        "ID-12"
+      ],
+      "lifecycle_stage": "growth_to_revival",
+      "observable_indicators": [
+        "Shifting top c-TF-IDF keywords within the same persistent topic cluster over time",
+        "Divergence between static whitepaper claims and active social discourse"
+      ],
+      "detection_algorithms": [
+        "BERTopic Dynamic Topic Modeling (DTM) with timestamped c-TF-IDF",
+        "Cosine-distance drift between baseline whitepaper embeddings and rolling social embeddings"
+      ],
+      "competing_explanations": [
+        "NLP embedding model drift or crypto-specific slang shifts misclassified as narrative change"
+      ],
+      "limitations": [
+        "Static whitepaper narratives show weak aggregate market factor coupling (ID-04)"
+      ],
+      "validation_method": "Human-in-the-loop coherence audits of topic clusters across consecutive quarters."
+    },
+    {
+      "mechanism_id": "INF-004",
+      "name": "Cross-Platform Cascade Propagation (<=48h)",
+      "theoretical_foundation": "Multi-platform information diffusion and bridging.",
+      "source_refs": [
+        "ID-09",
+        "ID-11"
+      ],
+      "lifecycle_stage": "emergence_to_mainstream",
+      "observable_indicators": [
+        "Appearance of the same narrative/claim across X/Twitter, Reddit, YouTube, and Telegram within 48 hours",
+        "Cross-platform URL/invite-link spikes"
+      ],
+      "detection_algorithms": [
+        "Cross-platform timestamp lag tracking (origin platform -> secondary pickup latency)",
+        "0/1/2 cross-platform breadth scoring (no spread / limited / broad <=48h pickup)"
+      ],
+      "competing_explanations": [
+        "Simultaneous reaction across all platforms to a single breaking news wire or price alert"
+      ],
+      "limitations": [
+        "Platform access disparities (e.g., China firewall, closed Telegram groups) obscure true global reach"
+      ],
+      "validation_method": "Compare propagation latency of verified organic news events vs. known speculative meme launches."
+    },
+    {
+      "mechanism_id": "INF-005",
+      "name": "Coordinated Inauthentic Amplification (Behavioral Policy Signature)",
+      "theoretical_foundation": "Sequential Decision-Process / Adversarial Information Operations Modeling.",
+      "source_refs": [
+        "ID-10",
+        "ID-11"
+      ],
+      "lifecycle_stage": "artificial_growth",
+      "observable_indicators": [
+        "Synchronized UTC hourly/weekly posting schedules diverging from organic human baselines",
+        "Structured action sequencing (thread creation vs. immediate reply/amplification bursts)",
+        "Low affiliation diversity across amplifying accounts"
+      ],
+      "detection_algorithms": [
+        "Inverse Reinforcement Learning (IRL) / behavioral policy sequence modeling per account",
+        "Temporal activity heatmap divergence vs. organic baseline distributions"
+      ],
+      "competing_explanations": [
+        "International marketing teams operating on fixed business-hour calendars",
+        "Automated legitimate news-feed bots"
+      ],
+      "limitations": [
+        "Requires historical account trajectory data; API limits can censor deleted/banned campaign accounts"
+      ],
+      "validation_method": "Benchmarking precision/recall against known disclosed information-operation datasets (e.g., Reddit/X transparency reports)."
+    },
+    {
+      "mechanism_id": "INF-006",
+      "name": "Operational-Shock vs. Regulatory-News Asymmetry",
+      "theoretical_foundation": "Information salience and microstructure volatility response.",
+      "source_refs": [
+        "ID-07",
+        "ID-08"
+      ],
+      "lifecycle_stage": "acute_shock",
+      "observable_indicators": [
+        "Rapid narrative shift focusing on protocol outage, exploit, or exchange halt",
+        "Larger realized volatility spike than comparable regulatory headline events"
+      ],
+      "detection_algorithms": [
+        "Event-study volatility window comparison separating operational/technical tags from policy/regulatory tags",
+        "Liquidity impact regression conditioned on attention regime"
+      ],
+      "competing_explanations": [
+        "Confounding leverage/liquidation cascades triggered simultaneously by outage latency"
+      ],
+      "limitations": [
+        "Unverified rumors of hacks initially mirror genuine operational shocks until confirmed"
+      ],
+      "validation_method": "Out-of-sample event-study comparison of confirmed outages vs. regulatory announcements across volatility regimes."
+    }
+  ]
+}

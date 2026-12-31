@@ -1394,7 +1394,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     store.initialize()?;
     let skills = SkillEngine::new(database_path.clone())?;
     let discovery = Discovery::new(
-        database_path,
+        database_path.clone(),
         env::var("VESPER_SKILL_REPOSITORY").unwrap_or_else(|_| "rameshyadavkaviti/agent-vesper".into()),
         env::var("VESPER_SKILL_BRANCH").unwrap_or_else(|_| "main".into()),
     )?;

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{collections::HashSet, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 pub const USDC_ISSUER: &str = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 
@@ -388,8 +388,14 @@ impl MarketClient {
             .append_pair("end_time", &query_end.to_string())
             .append_pair("order", "asc")
             .append_pair("limit", "200");
+        const PAGE_LIMIT: usize = 200;
         let mut candles = Vec::new();
+        let mut visited_pages = HashSet::new();
         for page_index in 0..10 {
+            let current_url = url.to_string();
+            if !visited_pages.insert(current_url) {
+                return Err("Horizon aggregation pagination repeated a page URL".into());
+            }
             let response = self
                 .http
                 .get(url.clone())
@@ -416,6 +422,9 @@ impl MarketClient {
                     status, content_type, e, preview
                 )
             })?;
+            // A short page marks the end of Horizon pagination even when its
+            // response still contains a syntactically valid next link.
+            let page_record_count = page._embedded.records.len();
             for row in page._embedded.records {
                 let parse = |v: &str, field: &str| -> Result<f64, String> {
                     let n = v
@@ -464,7 +473,7 @@ impl MarketClient {
                     return Err("Aggregation query exceeded the 2,000-record safety cap".into());
                 }
             }
-            if page._links.next.href.is_empty() {
+            if page_record_count < PAGE_LIMIT || page._links.next.href.is_empty() {
                 break;
             }
             if page_index == 9 {

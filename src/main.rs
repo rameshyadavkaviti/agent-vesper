@@ -1,3 +1,4 @@
+mod agent;
 mod cognition;
 mod market;
 mod github_skills;
@@ -16,6 +17,7 @@ use axum::{
     routing::{get, post},
 };
 use axum::response::Html;
+use agent::AgentEngine;
 use cognition::{CognitionEngine, ExperienceInput, KnowledgeDocument};
 use market::{CandleResolution, MarketClient, MarketFeatures, USDC_ISSUER};
 use github_skills::Discovery;
@@ -40,6 +42,7 @@ struct AppState {
     skills: SkillEngine,
     discovery: Discovery,
     cognition: CognitionEngine,
+    agent: AgentEngine,
     started: Instant,
 }
 
@@ -79,7 +82,9 @@ fn parse_kill_switch(value: Option<&str>) -> bool {
     !matches!(value, Some(v) if v.eq_ignore_ascii_case("false"))
 }
 
-async fn panel() -> Html<&'static str> { Html(r##"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VESPER Monitor</title><style>body{font:16px system-ui;max-width:1000px;margin:2rem auto;padding:0 1rem;background:#101820;color:#e8f0f2}input,button{padding:.65rem;margin:.25rem;background:#22333b;color:#fff;border:1px solid #58727c;border-radius:6px}button{cursor:pointer}pre{white-space:pre-wrap;background:#17252b;padding:1rem;border-radius:8px}small{color:#b6c8ce}</style><h1>VESPER Skill Discovery</h1><p>Live backend state. GitHub Skill text remains untrusted and cannot become executable by ingestion.</p><label>Bearer token (kept in this tab only) <input id="token" type="password" autocomplete="off"></label><button onclick="loadState()">Refresh</button><button onclick="syncNow()">Sync GitHub now</button><p id="msg"></p><h2>Discovery and registry</h2><pre id="out">Connect using the runtime bearer token.</pre><h2>Agent integration</h2><p>Current runtime has no independent Agent orchestration service. Discovered content reports zero executable capabilities.</p><script>const auth=()=>({Authorization:'Bearer '+document.querySelector('#token').value});async function loadState(){let r=await fetch('/v1/skills/discovery',{headers:auth()});document.querySelector('#out').textContent=r.ok?JSON.stringify(await r.json(),null,2):'Backend returned '+r.status}async function syncNow(){document.querySelector('#msg').textContent='Synchronizing…';let r=await fetch('/v1/skills/discovery',{method:'POST',headers:auth()});document.querySelector('#msg').textContent='Sync returned '+r.status;await loadState()}</script>"##) }
+async fn panel() -> Html<&'static str> {
+    Html(r##"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VESPER Monitor</title><style>body{font:16px system-ui;max-width:1000px;margin:2rem auto;padding:0 1rem;background:#101820;color:#e8f0f2}input,button{padding:.65rem;margin:.25rem;background:#22333b;color:#fff;border:1px solid #58727c;border-radius:6px}button{cursor:pointer}pre{white-space:pre-wrap;background:#17252b;padding:1rem;border-radius:8px}</style><h1>VESPER Monitor</h1><p>Discovery content is untrusted. The Agent is observation/shadow only; no transactions are submitted.</p><label>Bearer token (kept in this tab only) <input id="token" type="password" autocomplete="off"></label><button onclick="refresh()">Refresh</button><button onclick="syncNow()">Sync Skills</button><button onclick="cycle()">Run shadow cycle</button><button onclick="control(true)">Pause Agent</button><button onclick="control(false)">Resume Agent</button><p id="msg"></p><h2>GitHub Skills</h2><pre id="discovery"></pre><h2>Shadow Agent status and decisions</h2><pre id="agent"></pre><script>const auth=()=>({Authorization:'Bearer '+document.querySelector('#token').value});async function get(path){let r=await fetch(path,{headers:auth()});return r.ok?await r.json():{error:'HTTP '+r.status}}async function refresh(){let [d,a,x]=await Promise.all([get('/v1/skills/discovery'),get('/v1/agent/status'),get('/v1/agent/decisions?limit=20')]);document.querySelector('#discovery').textContent=JSON.stringify(d,null,2);document.querySelector('#agent').textContent=JSON.stringify({status:a,history:x},null,2)}async function syncNow(){let r=await fetch('/v1/skills/discovery',{method:'POST',headers:auth()});document.querySelector('#msg').textContent='Skill sync HTTP '+r.status;await refresh()}async function cycle(){let r=await fetch('/v1/agent/cycle',{method:'POST',headers:auth()});document.querySelector('#msg').textContent='Shadow cycle HTTP '+r.status;await refresh()}async function control(paused){let r=await fetch('/v1/agent/control',{method:'POST',headers:{...auth(),'Content-Type':'application/json'},body:JSON.stringify({paused})});document.querySelector('#msg').textContent='Agent control HTTP '+r.status;await refresh()}</script>"##)
+}
 
 fn authorize(headers: &HeaderMap, expected: Option<&str>) -> Result<(), StatusCode> {
     let Some(expected) = expected else {
@@ -145,6 +150,13 @@ struct CognitionRecallRequest {
     #[serde(default = "default_cognition_limit")]
     limit: usize,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentControlRequest { paused: bool }
+
+#[derive(Deserialize)]
+struct AgentDecisionQuery { #[serde(default="default_agent_limit")] limit:u32 }
+fn default_agent_limit()->u32{25}
 fn default_cognition_limit() -> usize { 8 }
 
 fn cognition_error_status(error: &str) -> StatusCode {
@@ -199,6 +211,44 @@ async fn cognition_metrics(
         .map_err(|error| { tracing::error!(%error, "cognitive metrics query failed"); cognition_error_status(&error) })?;
     Ok(Json(serde_json::to_value(metrics).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?))
 }
+
+async fn run_shadow_cycle(s: Arc<AppState>) -> Result<Value, StatusCode> {
+    if s.agent.paused().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)? {
+        return Ok(json!({"paused":true,"mode":"shadow","submitted":false}));
+    }
+    let snapshot=s.market.xlm_usdc().await.map_err(|error|{tracing::warn!(%error,"shadow agent market observation failed");StatusCode::BAD_GATEWAY})?;
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.as_millis() as i64;
+    let stale=now.saturating_sub(snapshot.retrieved_at_unix_ms as i64)>120_000;
+    let mut market=serde_json::to_value(snapshot).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    market["stale"]=json!(stale);
+    let cognition=s.cognition.clone();
+    let context=tokio::task::spawn_blocking(move||cognition.recall("XLM USDC current market liquidity spread risk evidence and strategy readiness",8))
+        .await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error|{tracing::warn!(%error,"shadow agent cognition retrieval failed");StatusCode::SERVICE_UNAVAILABLE})?;
+    let context=serde_json::to_value(context).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut checks=Vec::new();
+    if s.kill_switch_active {checks.push("global_kill_switch_active".to_string())}
+    if !RiskPolicy::default().live_execution_enabled {checks.push("risk_policy_live_execution_disabled".to_string())}
+    let agent=s.agent.clone();
+    let decision=tokio::task::spawn_blocking(move||agent.record_shadow_decision(now,market,context,checks))
+        .await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|error|{tracing::error!(%error,"shadow agent decision persistence failed");StatusCode::SERVICE_UNAVAILABLE})?;
+    serde_json::to_value(decision).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn agent_status(State(s):State<Arc<AppState>>,h:HeaderMap)->Result<Json<Value>,StatusCode>{
+    authorize(&h,s.token.as_deref())?;
+    let agent=s.agent.clone();let status=tokio::task::spawn_blocking(move||agent.status()).await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(serde_json::to_value(status).map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
+}
+async fn agent_decisions(State(s):State<Arc<AppState>>,h:HeaderMap,Query(q):Query<AgentDecisionQuery>)->Result<Json<Value>,StatusCode>{
+    authorize(&h,s.token.as_deref())?;if !(1..=100).contains(&q.limit){return Err(StatusCode::BAD_REQUEST)}
+    let agent=s.agent.clone();let rows=tokio::task::spawn_blocking(move||agent.recent(q.limit as usize)).await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;Ok(Json(json!({"decisions":rows,"mode":"shadow","submitted":false})))
+}
+async fn agent_control(State(s):State<Arc<AppState>>,h:HeaderMap,Json(req):Json<AgentControlRequest>)->Result<Json<Value>,StatusCode>{
+    authorize(&h,s.token.as_deref())?;let agent=s.agent.clone();tokio::task::spawn_blocking(move||agent.set_paused(req.paused)).await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;Ok(Json(json!({"updated":true,"paused":req.paused,"mode":"shadow"})))
+}
+async fn agent_cycle(State(s):State<Arc<AppState>>,h:HeaderMap)->Result<Json<Value>,StatusCode>{authorize(&h,s.token.as_deref())?;Ok(Json(run_shadow_cycle(s).await?))}
 
 async fn skills_list(
     State(s): State<Arc<AppState>>,
@@ -299,8 +349,8 @@ async fn status(State(s): State<Arc<AppState>>, h: HeaderMap) -> Result<Json<Val
     authorize(&h, s.token.as_deref())?;
     Ok(Json(json!({
         "service":"VESPER","runtime":"online","uptime_seconds":s.started.elapsed().as_secs(),
-        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation","skill_registry","skill_runtime","cognitive_knowledge","signal_linked_experience_memory","goal_retrieval"],
-        "capabilities_disabled":["research","wallet_signing","trade_execution","scheduler"],
+        "storage":"sqlite","capabilities_enabled":["health","identity","audit_log","market_data","stellar_orderbook","historical_candles","stellar_asset_catalogue","market_features","multi_timeframe_analysis","evidence_store","paper_backtesting","walk_forward_validation","risk_policy","wallet_read","portfolio_observation","transaction_intent_validation","skill_registry","skill_runtime","github_skill_discovery","cognitive_knowledge","signal_linked_experience_memory","goal_retrieval","shadow_agent_cycle"],
+        "capabilities_disabled":["autonomous_research","live_strategy_execution","transaction_submission"],
         "financial_execution":"locked","kill_switch_active":s.kill_switch_active,"wallet_connected":false
     })))
 }
@@ -321,6 +371,8 @@ async fn capabilities(
             {"id":"cognitive_knowledge","name":"Versioned provenance-aware knowledge ingestion and retrieval","enabled":true,"stage":"implemented","authority":"authenticated-internal-memory"},
             {"id":"signal_linked_experience_memory","name":"Outcome memory linked to caller-supplied evaluator signals","enabled":true,"stage":"implemented","authority":"authenticated-internal-memory"},
             {"id":"goal_retrieval","name":"Goal-directed knowledge and enabled Skill context assembly","enabled":true,"stage":"implemented","authority":"recommendation-only-no-execution"},
+            {"id":"github_skill_discovery","name":"Persistent GitHub Skill specification discovery","enabled":true,"stage":"limited","authority":"untrusted-knowledge-only"},
+            {"id":"shadow_agent_cycle","name":"Persistent market observation, cognition retrieval, and fail-closed shadow decisions","enabled":true,"stage":"limited","authority":"observation-and-decision-log-only"},
             {"id":"research","name":"Research and evidence synthesis","enabled":false,"stage":"planned","authority":"read-only-when-integrated"},
             {"id":"market_data","name":"XLM/USDC Stellar market data and historical candles","enabled":true,"stage":"implemented","authority":"read-only"},
             {"id":"market_features","name":"Deterministic market feature extraction","enabled":true,"stage":"implemented","authority":"read-only"},
@@ -1393,6 +1445,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = EventStore::new(database_path.clone());
     store.initialize()?;
     let skills = SkillEngine::new(database_path.clone())?;
+    let agent = AgentEngine::new(database_path.clone())?;
     let discovery = Discovery::new(
         database_path.clone(),
         env::var("VESPER_SKILL_REPOSITORY").unwrap_or_else(|_| "rameshyadavkaviti/agent-vesper".into()),
@@ -1431,7 +1484,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         skills,
         discovery,
         cognition,
+        agent,
         started: Instant::now(),
+    });
+    let agent_worker=state.clone();
+    tokio::spawn(async move {
+        let mut ticks=tokio::time::interval(std::time::Duration::from_secs(300));
+        loop {
+            ticks.tick().await;
+            match run_shadow_cycle(agent_worker.clone()).await {
+                Ok(result)=>tracing::info!(decision=%result["action"],"shadow agent cycle completed"),
+                Err(error)=>tracing::warn!(%error,"shadow agent cycle failed; retrying next interval"),
+            }
+        }
     });
     let app = Router::new()
         .route("/", get(root))
@@ -1467,6 +1532,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/cognition/recall", post(cognition_recall))
         .route("/v1/cognition/experiences", post(cognition_record_experience))
         .route("/v1/cognition/metrics", get(cognition_metrics))
+        .route("/v1/agent/status", get(agent_status))
+        .route("/v1/agent/decisions", get(agent_decisions))
+        .route("/v1/agent/cycle", post(agent_cycle))
+        .route("/v1/agent/control", post(agent_control))
         .route("/v1/signer/status", get(signer_status))
         .route("/v1/transactions/sign", post(sign_transaction))
         .route("/v1/risk/policy", get(risk_policy))

@@ -108,3 +108,7 @@ Historical XLM/USDC candle retrieval and the read-only order-book adapter are im
 # GitHub Skill discovery
 
 The runtime polls the configured GitHub repository every five minutes and exposes authenticated status/manual sync at `/v1/skills/discovery`. `/panel` is a live read/control page for this discovery state. Discovery is durable and idempotent in SQLite; untrusted Skill text is stored and classified but never executed or auto-enabled. Configure `VESPER_SKILL_REPOSITORY` and `VESPER_SKILL_BRANCH` to change the source.
+
+## Shadow Agent cycle
+
+An observation-only agent cycle runs every five minutes and can also be triggered through `POST /v1/agent/cycle`. It reads the live XLM/USDC order book, retrieves goal-relevant cognition context, applies freshness/spread/kill-switch/policy checks, and records an auditable abstention decision in SQLite. `GET /v1/agent/status` and `GET /v1/agent/decisions` expose actual persisted state. `POST /v1/agent/control` pauses or resumes the cycle. This version cannot construct or submit a transaction and does not claim paper P/L or live trading.

@@ -58,6 +58,10 @@ Configure `VESPER_SKILL_REPOSITORY` and `VESPER_SKILL_BRANCH` (defaults: `ramesh
 
 The parser extracts headings and bounded bullet content as untrusted knowledge. It flags a small set of explicit prompt-injection/secret/execution markers and reports all discovered Skills as pending review or quarantined. This is a conservative filter, not a proof of safety or a complete semantic understanding. GitHub content never creates a handler, permission, Agent assignment, or executable capability. Only compiled allowlisted handlers can run. Agent orchestration and real-Agent decision traces are not present in the current repository, so the panel reports that boundary instead of fabricating integration.
 
+## Shadow decision cycle
+
+The current deterministic shadow worker polls the live XLM/USDC order book every five minutes, retrieves a bounded cognition context, applies freshness/spread/kill-switch/policy checks, and persists the resulting abstention with source market data and exact strategy/risk versions. Authenticated controls can pause/resume it, request a cycle, and query persisted history. It deliberately cannot form or submit a transaction. It is an initial measurable decision loop, not proof of a learned Skill or live Agent integration.
+
 ## Current limitations and expansion gates
 - `core.ping` is a safe runtime probe. `reasoning.assess` is an analysis-only structured-record assessor; it does not generate hypotheses, retrieve evidence, validate a source on the network, perform domain arithmetic, or establish that a caller's verification was truly independent. It is not a market signal or trading skill.
 - JSON Schema support is intentionally narrow; the current contract is object-only rather than a general schema interpreter.

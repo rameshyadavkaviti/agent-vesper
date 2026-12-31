@@ -287,6 +287,7 @@ struct AggregationRecord {
     // weakening validation of the timestamp value itself.
     #[serde(deserialize_with = "deserialize_horizon_timestamp")]
     timestamp: i64,
+    #[serde(deserialize_with = "deserialize_horizon_timestamp")]
     trade_count: i64,
     base_volume: String,
     counter_volume: String,

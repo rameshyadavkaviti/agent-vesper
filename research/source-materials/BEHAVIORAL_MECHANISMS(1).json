@@ -1,0 +1,132 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-26",
+  "purpose": "Machine-readable taxonomy of measurable behavioral mechanisms, indicators, and competing explanations for VESPER.",
+  "mechanisms": [
+    {
+      "mechanism_id": "MECH-001",
+      "name": "Attention-Induced Buying & Reversal",
+      "category": "attention_fomo",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "SRC-12",
+        "SRC-11"
+      ],
+      "observable_signals": [
+        "Sharp spike in unique retail accounts/mentions or search queries",
+        "Extreme single-day positive or negative return placing asset in platform 'Top Movers' lists",
+        "Concentration of returns at market open followed by elevated intraday turnover"
+      ],
+      "typical_market_outcome": "Positive contemporaneous spike (avg +14% on herding day in Robinhood sample) followed by mean-reverting negative abnormal returns (-4.7% over 20 trading days).",
+      "competing_explanations": [
+        "Genuine fundamental news repricing (would not systematically reverse over 20 days)",
+        "Short-squeeze forced covering by leveraged institutional players"
+      ],
+      "vesper_detection_rule": "Flag when normalized attention z-score > 2.5 AND single-day volume/price move > 2 sigma, conditioned on absence of verifiable fundamental filing."
+    },
+    {
+      "mechanism_id": "MECH-002",
+      "name": "Disagreement-Driven Volume Expansion",
+      "category": "belief_dispersion",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "SRC-08",
+        "SRC-09"
+      ],
+      "observable_signals": [
+        "High message/post volume with bimodal bullish vs. bearish polarity",
+        "Rising comment-to-post ratio indicating active debate rather than echo-chamber agreement"
+      ],
+      "typical_market_outcome": "Elevated trading volume and realized volatility; weak or statistically insignificant direct directional return.",
+      "competing_explanations": [
+        "Bot-generated spam inflating both bullish and bearish keyword counts",
+        "Derivatives expiration or index rebalancing flows"
+      ],
+      "vesper_detection_rule": "Measure sentiment variance/entropy separately from mean polarity; high entropy + high volume forecasts volatility regime shift, not necessarily direction."
+    },
+    {
+      "mechanism_id": "MECH-003",
+      "name": "Informational Cascade & Social Herding",
+      "category": "herding_contagion",
+      "evidence_tier": "THEORETICAL_AND_EMPIRICAL",
+      "source_refs": [
+        "SRC-05",
+        "SRC-07",
+        "SRC-12"
+      ],
+      "observable_signals": [
+        "Multi-day persistence of extreme buying/mention surges (10% higher next-day herding probability)",
+        "Rapid convergence of language/narratives across previously disconnected communities",
+        "Heightened cross-asset return dispersion compression during stress regimes"
+      ],
+      "typical_market_outcome": "Fragile price trend vulnerable to abrupt reversal once a single credible counter-signal breaks the cascade.",
+      "competing_explanations": [
+        "Simultaneous rational reaction to common public macroeconomic news (spurious herding)",
+        "Automated momentum-following CTA/algorithmic strategies"
+      ],
+      "vesper_detection_rule": "Track cross-community narrative similarity + sequential autocorrelation of extreme attention; separate spurious herding (triggered by common news timestamp) from endogenous social cascades."
+    },
+    {
+      "mechanism_id": "MECH-004",
+      "name": "Panic Selling & Search-Induced Fear Reversal",
+      "category": "fear_capitulation",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "SRC-11",
+        "SRC-09"
+      ],
+      "observable_signals": [
+        "Spike in negative economic/crisis search terms or media pessimism tone",
+        "Asymmetric downside volatility expansion with elevated bid-ask spreads and volume"
+      ],
+      "typical_market_outcome": "Contemporaneous price drop followed by short-term partial reversal as liquidity stress abates.",
+      "competing_explanations": [
+        "Deteriorating macro fundamentals or solvency crisis justifying lower fair value",
+        "Forced margin liquidations / cascading stop-loss triggers"
+      ],
+      "vesper_detection_rule": "Combine negative sentiment z-score with liquidity withdrawal metrics; never infer capitulation bottom solely from peak fear keywords."
+    },
+    {
+      "mechanism_id": "MECH-005",
+      "name": "Limits-to-Arbitrage Sentiment Seesaw",
+      "category": "structural_vulnerability",
+      "evidence_tier": "THEORETICAL_AND_EMPIRICAL",
+      "source_refs": [
+        "SRC-01",
+        "SRC-04",
+        "SRC-06"
+      ],
+      "observable_signals": [
+        "High asset volatility, small market cap, low float, high short-borrow fees, or lack of clear cash-flow valuation anchor",
+        "Divergence between narrative valuation and fundamental/historical multiples"
+      ],
+      "typical_market_outcome": "Disproportionate price sensitivity to aggregate sentiment swings relative to liquid, easy-to-value peers.",
+      "competing_explanations": [
+        "Fundamental growth option value not captured by historical accounting multiples",
+        "Liquidity risk premium compensating market makers"
+      ],
+      "vesper_detection_rule": "Assign each asset a dynamic Sentiment Sensitivity Multiplier based on float, liquidity depth, borrow availability, and valuation uncertainty."
+    },
+    {
+      "mechanism_id": "MECH-006",
+      "name": "Coordinated Pump-and-Dump Manipulation",
+      "category": "manipulation_anomaly",
+      "evidence_tier": "EMPIRICAL",
+      "source_refs": [
+        "SRC-14",
+        "SRC-15"
+      ],
+      "observable_signals": [
+        "Low-liquidity asset experiencing abnormal pre-announcement volume drift",
+        "Synchronized burst of near-identical promotional posts across social/messaging channels within seconds/minutes",
+        "Extreme skew in author activity distribution (small cluster generating disproportionate volume)"
+      ],
+      "typical_market_outcome": "Near-vertical short-lived spike followed by rapid collapse below or near pre-pump baseline; severe losses for late entrants.",
+      "competing_explanations": [
+        "Unannounced genuine protocol upgrade, exchange listing, or major partnership leak",
+        "Fat-finger order execution on thin order book"
+      ],
+      "vesper_detection_rule": "Compute Coordination_Anomaly_Score from message-timing synchrony, text template duplication, author concentration, and thin-book price impact."
+    }
+  ]
+}
